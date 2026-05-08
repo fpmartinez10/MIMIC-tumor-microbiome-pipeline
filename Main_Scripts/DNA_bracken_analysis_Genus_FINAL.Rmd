@@ -1,0 +1,2076 @@
+---
+title: "DNA bracken analysis"
+author: "Felipe Perez Martinez"
+date: 'August 7, 2024'
+site: bookdown::bookdown_site
+documentclass: book
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    number_sections: true
+---
+
+Analyse Combined Bracken Report Script using R
+
+Author: Felipe Perez Martinez
+
+Date: August 7, 2024
+
+Description: This R script conducts a comprehensive analysis of microbial composition at genus level across different tumor subclasses. The steps include metadata visualization, data preprocessing, and a series of plots to examine the most abundant organisms in each sample. The script excludes human-associated data for more focused microbial analysis and uses statistical models to identify significant patterns. The workflow is as follows:
+
+1.  SAMPLES METADATA VISUALIZATION
+
+    -   Visualize sample metadata, offering an overview of sample distribution across tumor subclasses.
+
+2.  DATA PREPROCESSING 2.1 Loading the data - Load the microbial data including bacterial abundance across tumor samples. 2.2 Check for common bacteria contaminants - Filter out common bacterial contaminants to ensure clean data.
+
+3.  PLOT THE 10 MOST ABUNDANT ORGANISMS IN ALL SAMPLES
+
+    -   Create a bar plot showcasing the top 10 most abundant bacterial organisms across all samples.
+
+4.  PLOT WITH DIFFERENT COLOURS
+
+    -   Enhance visual clarity by assigning distinct colors to different bacterial species.
+
+5.  PLOT BASED ON THE TYPE OF TUMOR SUBCLASS
+
+    -   Plot the top 10 organisms, categorized by tumor subclass for comparative analysis.
+
+6.  Plot Including a Bar with the Mean Abundance of All Bacteria of All Samples
+
+    -   Add a mean abundance bar to the plot for a comprehensive overview of bacterial presence.
+
+7.  PLOT WITH A GRADIENT OF COLOURS
+
+    -   Apply a gradient color scheme to represent varying levels of bacterial abundance.
+
+8.  CALCULATE HETEROGENEITY SCORES
+
+    -   Compute heterogeneity scores (e.g., Shannon index) to assess microbial diversity in samples.
+
+9.  Arrange the Data by Shannon Index in Descending Order
+
+    -   Order samples by Shannon index to highlight those with the highest bacterial diversity.
+
+10. NO HOMO SAPIENS NOR HOMO - Exclude Homo sapiens and Homo-related data to focus on non-human bacteria. 10.1 PLOT THE 10 MOST ABUNDANT ORGANISMS IN ALL SAMPLES
+
+    -   Re-plot the top 10 organisms, excluding human-associated data.
+
+11. PLOT BASED ON THE TYPE OF TUMOR SUBCLASS (EXCLUDING Homo sapiens or Homo)
+
+    -   Plot the top 10 organisms by tumor subclass, excluding Homo species.
+
+12. Fusobacterium Mean Abundance per Disease Subtype
+
+    -   Calculate and plot the mean abundance of Fusobacterium per tumor subclass.
+
+13. Top 10 Bacteria in Each Sample (Without Counting Human and Other)
+
+    -   Identify and plot the top 10 bacteria in each sample, excluding human data.
+
+14. Plot of the Means of All Disease Subclasses (Excluding Homo and Other)
+
+    -   Plot mean bacterial abundance for all subclasses, excluding Homo-related data.
+
+15. Generalized Linear Mixed-Effects Model (GLMM) for the Negative Binomial Family
+
+    -   Apply a GLMM to model bacterial abundance, accounting for tumor subclass as a fixed effect.
+
+16. Calculate the Pearson Correlation Matrix 16.1 Calculate the Pearson Correlation Matrix for the 23 Unique Bacteria in the Top 10 of All the Samples - Compute a Pearson correlation matrix for the top 23 unique bacteria across samples. 16.2 Calculate the Pearson Correlation Matrix for the 23 Unique Bacteria in the Top 10 of All the Samples - Recalculate the matrix to ensure data accuracy.
+
+17. Clustering of Pearson Correlation Matrix for All the Samples
+
+    -   Perform hierarchical clustering on the Pearson correlation matrix to identify microbial co-occurrence patterns.
+
+18. Statistical Analysis to Compare Disease Subtypes
+
+    -   Conduct statistical comparisons of bacterial abundance across tumor subclasses.
+
+19. Statistical Comparison Between the Different Disease Subclasses Using All the Bacteria
+
+    -   Compare all bacterial species between tumor subclasses to find distinct microbial signatures.
+
+20. Statistical Comparison Between the Different Disease Subclasses Using Top 10 Bacteria of Each Disease Subclass
+
+    -   Focused statistical comparison using only the top 10 bacteria of each subclass.
+
+21. Data Validation with External Study
+
+    -   Validate results by comparing them with findings from an external study (<https://doi.org/10.1080/21655979.2022.2049959>).
+
+# SAMPLES METADATA VISUALIZATION
+
+Set working directory
+
+```{r}
+setwd("C:/Users/fperezma/OneDrive - Prinses Maxima Centrum/Desktop/samples_diagnosis/")
+```
+
+Load necessary libraries and Install and load necessary packages Function to load and install packages
+
+```{r echo=FALSE}
+# Function to load and install packages
+load_or_install_packages <- function(packages) {
+  # Check if each package is installed
+  installed_packages <- rownames(installed.packages())
+  
+  for (pkg in packages) {
+    if (!(pkg %in% installed_packages)) {
+      # Install the package if it's not installed
+      install.packages(pkg, dependencies = TRUE)
+    }
+    # Load the package
+    library(pkg, character.only = TRUE)
+  }
+}
+```
+
+Use the function to load the needed packages
+
+```{r message=FALSE, warning=FALSE, include=FALSE}
+packages <- c("ggplot2", "dplyr", "tidyr", "readxl", "RColorBrewer", "viridisLite", "scales", "lme4", "ggrepel", "tibble", "corrplot", "tidyverse", "pheatmap", "ggpubr")
+load_or_install_packages(packages)
+```
+
+Define the file path
+
+```{r include=FALSE}
+file_path <- "C:/Users/fperezma/OneDrive - Prinses Maxima Centrum/Desktop/samples_diagnosis/20240602_MIMICdata.xlsx"
+if (!file.exists(file_path)) {
+  stop("File does not exist at the specified path.")
+}
+```
+
+Read excel file
+
+```{r include=FALSE}
+data <- read_excel(file_path)
+```
+
+Define the list of IDs to filter by
+
+```{r}
+ids_to_match <- c(
+  "PMLBM000IIF", "PMLBM000DYJ", "PMLBM000DZY", "PMLBM000EES", "PMLBM000EUL", 
+  "PMLBM000EZQ", "PMLBM000FEN", "PMLBM000FEJ", "PMLBM000FMI", "PMLBM000FOH", 
+  "PMLBM000FNM", "PMLBM000FRR", "PMLBM000GHX", "PMLBM000GLD", "PMLBM000GKY", 
+  "PMLBM000DXU", "PMLBM000ESR", "PMLBM000GWJ", "PMLBM000FGN", "PMLBM000FGD", 
+  "PMLBM000HUT", "PMLBM000IGP", "PMLBM000IHT", "PMLBM000FXH", "PMLBM000GEK", 
+  "PMLBM000ERF", "PMLBM000GYQ", "PMLBM000HPQ", "PMLBM000HKU", "PMLBM000KZJ"
+)
+```
+
+Remove the IDs not in the final list
+
+```{r include=FALSE}
+final_ids <- ids_to_match[!ids_to_match %in% c("PMLBM000FMI", "PMLBM000GWJ", "PMLBM000HKU", "PMLBM000IIF")]
+```
+
+Filter the data based on the 'WGS' column to match the specified IDs
+
+```{r include=FALSE}
+ids_filtered_data <- filter(data, WGS %in% final_ids)
+```
+
+Filter the dataframe to include only the specified columns
+
+```{r include=FALSE}
+ids_filtered_data <- ids_filtered_data[, c("WGS", "Domain", "Disease_main_class", "Disease_sub_class",
+                                   "Disease_sub_specification1", "Disease_sub_specification2",
+                                   "Status", "typeOfSurgery", "SystemicTreatment", 
+                                   "useInClassifier", "uniqueReads", "protCodingFraction")]
+```
+
+Get the IDs that were not found
+
+```{r echo=FALSE}
+ids_not_found <- setdiff(final_ids, ids_filtered_data$WGS)
+```
+
+Print the IDs that were not found
+
+```{r include=FALSE}
+if (length(ids_not_found) > 0) {
+  cat("The following IDs were not found in the data:\n")
+  cat(ids_not_found, sep = ", ")
+} else {
+  cat("All IDs were found in the data.\n")
+}
+
+```
+
+Print the filtered data
+
+```{r include=FALSE}
+print(ids_filtered_data)
+```
+
+Get the column names
+
+```{r include=FALSE}
+column_names <- colnames(ids_filtered_data)
+```
+
+Print the column names
+
+```{r include=FALSE}
+cat(column_names, sep = ", ")
+```
+
+Function to create a pie chart for a column with counts as labels
+
+```{r include=FALSE}
+create_pie_chart <- function(column_name) {
+  plot_data <- ids_filtered_data %>%
+    count(!!sym(column_name)) %>%
+    arrange(desc(n))
+  
+  # Include WGS column if needed
+  if (column_name %in% c("uniqueReads", "protCodingFraction")) {
+    plot_data <- left_join(plot_data, ids_filtered_data %>% select(!!sym(column_name), WGS), by = column_name)
+  }
+  
+  plot <- ggplot(plot_data, aes(x = 1, y = n, fill = !!sym(column_name))) +
+    geom_bar(stat = "identity", width = 1, color = "white") +
+    coord_polar(theta = "y") +
+    theme_void() +
+    theme(
+      panel.background = element_rect(fill = "white", color = NA),
+      plot.background = element_rect(fill = "white", color = NA)
+    ) +
+    labs(title = paste("Pie chart for", column_name),
+         fill = column_name) +
+    theme(legend.position = "right")
+  
+  # Add counts for all columns except uniqueReads and protCodingFraction
+  if (!(column_name %in% c("uniqueReads", "protCodingFraction"))) {
+    plot <- plot +
+      geom_text(aes(label = n, x = 1.2, y = n), position = position_stack(vjust = 0.5), color = "black", size = 4)
+  }
+  
+  # Add WGS values outside slices for uniqueReads and protCodingFraction columns
+  if (column_name %in% c("uniqueReads", "protCodingFraction")) {
+    plot <- plot +
+      geom_text_repel(aes(x = 1.5, y = cumsum(n) - 0.5 * n, label = WGS), 
+                      nudge_x = .3, 
+                      segment.size = .5,
+                      color = "black",
+                      size = 2,
+                      show.legend = FALSE,
+                      max.overlaps = Inf)
+  }
+  
+  return(plot)
+}
+```
+
+Function to create bar plot for "uniqueReads" or "protCodingFraction" columns
+
+```{r include=FALSE}
+create_bar_plot <- function(column_name) {
+  plot_data <- ids_filtered_data
+  
+  # Include WGS column if needed
+  if (column_name %in% c("uniqueReads", "protCodingFraction")) {
+    plot_data <- ids_filtered_data %>% select(!!sym(column_name), WGS)
+  }
+  
+  plot <- ggplot(plot_data, aes(x = WGS, y = !!sym(column_name), label = round(!!sym(column_name), 2))) +
+    geom_bar(stat = "identity", width = 0.6, fill = "skyblue", color = "black") +
+    geom_text(position = position_dodge(width = 0.6), vjust = -0.5, color = "black", size = 3) +
+    theme_minimal() +
+    labs(title = paste("Barplot for", column_name),
+         x = "WGS", y = column_name) +
+    theme(
+      panel.background = element_rect(fill = "white", colour = "white"),
+      plot.background = element_rect(fill = "white", colour = "white"),
+      legend.position = "none", 
+      axis.text.x = element_text(angle = 90, vjust = 0.5)) +
+    scale_x_discrete(expand = c(0, 0))
+  
+  return(plot)
+}
+```
+
+Create a directory to save the plots
+
+```{r}
+output_dir <- "pie_charts_and_bar_plots"
+if (!dir.exists(output_dir)) {
+  dir.create(output_dir)
+}
+```
+
+Loop through each column, create pie charts, and save them
+
+```{r}
+column_names <- colnames(ids_filtered_data)
+for (column_name in column_names) {
+  if (column_name %in% c("uniqueReads", "protCodingFraction")) {
+    bar_plot <- create_bar_plot(column_name)
+    print(bar_plot)
+    ggsave(filename = paste0(output_dir, "/", column_name, "_barplot.svg"), plot = bar_plot, width = 8, height = 6)
+  }else{
+    pie_chart <- create_pie_chart(column_name)
+    print(pie_chart)
+    ggsave(filename = paste0(output_dir, "/", column_name, "_pie_chart.svg"), plot = pie_chart, width = 8, height = 6)
+  }
+}
+```
+
+# DATA PREPROCESSING
+
+## Loading the data
+
+Set working directory
+
+```{r echo=FALSE}
+setwd("C:/Users/fperezma/OneDrive - Prinses Maxima Centrum/Desktop/combined_bracken_output_analysis/DNA_Genus_braken_analysis_StandardDB/")
+```
+
+Define the taxonomy level you are working with and its code
+
+```{r include=FALSE}
+taxonomy_level <- "Genus"
+taxonomy_level_code <- "G" # Example: "S" for Species, "G" for Genus, etc.
+human="Homo"
+```
+
+Read the combined Bracken report
+
+```{r include=FALSE}
+data <- read.delim("DNA_StandardDB_Genus_combined_bracken_report.txt", header = TRUE, sep = "\t")
+
+```
+
+Convert numeric columns to numbers
+
+```{r include=FALSE}
+numeric_cols <- grep("_num$|_frac$", names(data))
+data[numeric_cols] <- lapply(data[numeric_cols], as.numeric)
+```
+
+Select only the specified taxonomy level data
+
+```{r include=FALSE}
+taxa_data <- data %>% filter(taxonomy_lvl == taxonomy_level_code)
+```
+
+Gather data to long format for easier plotting
+
+```{r include=FALSE}
+long_data <- taxa_data %>%
+  select(name, contains("_frac")) %>%
+  pivot_longer(-name, names_to = "sample", values_to = "abundance") %>%
+  separate(sample, into = c("sample", "type"), sep = "_frac") %>%
+  filter(type == "") %>%
+  select(-type)
+```
+
+Modify sample names in plot data to include only the ID before the underscore
+
+```{r include=FALSE}
+long_data$sample <- sub("_.*", "", long_data$sample)
+```
+
+## Check for common bacteria contaminants
+
+List of names to filter by
+
+```{r include=FALSE}
+common_contaminants <- c("Afipia", "Aquabacterium", "Asticcacaulis", "Aurantimonas", 
+                         "Beijerinckia", "Bosea", "Bradyrhizobium", "Brevundimonas", 
+                         "Caulobacter", "Craurococcus", "Devosia", "Hoeflea", "Mesorhizobium", 
+                         "Methylobacterium", "Novosphingobium", "Ochrobactrum", "Paracoccus", 
+                         "Pedomicrobium", "Phyllobacteriume", "Rhizobiumc,d", "Roseomonas", 
+                         "Sphingobium", "Sphingomonas", "Sphingopyxis", "Acidovorax", "Azoarcus", 
+                         "Azospira", "Burkholderia", "Comamonas", "Cupriavidus", "Curvibacter", 
+                         "Delftia", "Duganella", "Herbaspirillum", "Janthinobacterium", "Kingella", 
+                         "Leptothrix", "Limnobacter", "Massilia", "Methylophilus", "Methyloversatilis", 
+                         "Oxalobacter", "Pelomonas", "Polaromonas", "Ralstonia", "Schlegelella", 
+                         "Sulfuritalea", "Undibacterium", "Variovorax", "Acinetobacter", "Enhydrobacter", 
+                         "Enterobacter", "Escherichia", "Nevskia", "Pseudomonas", "Pseudoxanthomonas", 
+                         "Psychrobacter", "Stenotrophomonas", "Xanthomonas", "Aeromicrobium", 
+                         "Arthrobacter", "Beutenbergia", "Brevibacterium", "Corynebacterium", 
+                         "Curtobacterium", "Dietzia", "Geodermatophilus", "Janibacter", "Kocuria", 
+                         "Microbacterium", "Micrococcus", "Microlunatus", "Patulibacter", 
+                         "Propionibacterium", "Rhodococcus", "Tsukamurella", "Abiotrophia", "Bacillus", 
+                         "Brevibacillus", "Brochothrix", "Facklamia", "Paenibacillus", "Streptococcus", 
+                         "Chryseobacterium", "Dyadobacter", "Flavobacterium", "Hydrotalea", "Niastella", 
+                         "Olivibacter", "Pedobacter", "Wautersiella", "Deinococcus")
+
+```
+
+Filter the possible contaminant bacterias in the df
+
+```{r echo=FALSE}
+if (taxonomy_level == "Genus") {
+  contaminant_bacteria_df <- long_data %>% 
+    filter(name %in% common_contaminants)
+} else if (taxonomy_level == "Species") {
+  contaminant_bacteria_df <- long_data %>% 
+    filter(sapply(strsplit(name, " "), `[`, 1) %in% common_contaminants)
+}
+```
+
+Print the filtered dataframe
+
+```{r echo=FALSE, message=FALSE, warning=FALSE}
+print(unique(contaminant_bacteria_df$name))
+```
+
+Count the number of unique names in the filtered dataframe
+
+```{r include=FALSE}
+unique_contaminant_name_count <- contaminant_bacteria_df %>% summarise(unique_count = n_distinct(name))
+```
+
+Print the result
+
+```{r include=FALSE}
+print(unique_contaminant_name_count)
+```
+
+Filter the possible contaminant bacterias in the df
+
+```{r include=FALSE}
+if (taxonomy_level == "Genus") {
+  non_contaminant_bacteria_df <- long_data %>% 
+    filter(!(name %in% common_contaminants))
+} else if (taxonomy_level == "Species") {
+  non_contaminant_bacteria_df <- long_data %>% 
+    filter(sapply(strsplit(name, " "), `[`, 1) %in% common_contaminants)
+}
+```
+
+Print the filtered dataframe
+
+```{r include=FALSE}
+print(unique(non_contaminant_bacteria_df$name))
+```
+
+Count the number of unique names in the filtered dataframe
+
+```{r include=FALSE}
+unique_non_contaminant_name_count <- non_contaminant_bacteria_df %>% summarise(unique_count = n_distinct(name))
+```
+
+Print the result
+
+```{r include=FALSE}
+print(unique_non_contaminant_name_count)
+```
+
+Filter for top 10 abundant taxa for each sample and calculate "Other" category
+
+```{r include=FALSE}
+top_10_taxa <- non_contaminant_bacteria_df %>%
+  group_by(sample) %>%
+  arrange(desc(abundance)) %>%
+  mutate(rank = row_number()) %>%
+  mutate(category = ifelse(rank <= 11, name, "Other")) %>%
+  group_by(sample, category) %>%
+  summarise(total_abundance = sum(abundance)) %>%
+  ungroup()
+```
+
+Calculate relative abundance
+
+```{r include=FALSE}
+top_10_taxa <- top_10_taxa %>%
+  group_by(sample) %>%
+  mutate(relative_abundance = total_abundance / sum(total_abundance)) %>%
+  ungroup()
+```
+
+Modify sample names in plot data to include only the ID before the underscore
+
+```{r include=FALSE}
+top_10_taxa$sample <- sub("_.*", "", top_10_taxa$sample)
+```
+
+Ensure 'Other' is placed last in each sample and the plot is ordered
+
+```{r include=FALSE}
+top_10_taxa <- top_10_taxa %>%
+  arrange(sample, desc(relative_abundance)) %>%
+  mutate(category = factor(category, levels = c(setdiff(unique(category), "Other"), "Other")))
+
+```
+
+Rename the sample column in top_10_taxa to WGS for the join
+
+```{r include=FALSE}
+top_10_taxa <- rename(top_10_taxa, WGS = sample)
+```
+
+Merge the dataframes
+
+```{r include=FALSE}
+top_10_taxa_merged_df <- left_join(top_10_taxa, ids_filtered_data, by = "WGS")
+```
+
+View the merged dataframe
+
+```{r include=FALSE}
+print(top_10_taxa_merged_df)
+```
+
+Rename the RNA column in top_10_taxa to sample for the plotting
+
+```{r include=FALSE}
+top_10_taxa <- rename(top_10_taxa, sample = WGS)
+```
+
+Rename the RNA column in top_10_taxa_merged_df to sample for the plotting
+
+```{r include=FALSE}
+top_10_taxa_merged_df <- rename(top_10_taxa_merged_df, sample = WGS)
+```
+
+# PLOT THE 10 MOST ABUNDANT ORGANISMS IN ALL SAMPLES
+
+Calculate total abundance and mean total abundance for each organism
+
+```{r include=FALSE}
+frac_cols <- grep("_frac$", names(taxa_data), value = TRUE)
+taxa_data$total_abundance <- rowSums(taxa_data[frac_cols], na.rm = TRUE)
+taxa_data$mean_total_abundance <- rowMeans(taxa_data[frac_cols], na.rm = TRUE)
+```
+
+Get the top 10 most abundant organisms
+
+```{r include=FALSE}
+top_10_organisms <- taxa_data %>%
+  select(name, total_abundance, mean_total_abundance) %>%
+  arrange(desc(total_abundance)) %>%
+  head(10)
+
+```
+
+Calculate the read counts for the 'Other' category
+
+```{r include=FALSE}
+other_reads <- taxa_data %>%
+  filter(!name %in% top_10_organisms$name) %>%
+  summarize(name = "Other", 
+            total_abundance = sum(total_abundance),
+            mean_total_abundance = sum(mean_total_abundance))
+```
+
+Add the 'Other' category to the top 10 data
+
+```{r include=FALSE}
+top10_bacteria_with_other <- bind_rows(top_10_organisms, other_reads)
+```
+
+Define a threshold to determine when to place labels inside vs. outside
+
+```{r include=FALSE}
+threshold <- max(top10_bacteria_with_other$mean_total_abundance) * 0.1
+```
+
+Create a bar plot of the absolute read counts for the top 10 bacterial species
+
+```{r}
+ggplot(top10_bacteria_with_other, aes(x = reorder(name, mean_total_abundance), y = mean_total_abundance*100)) +
+  geom_bar(stat = 'identity') +
+  geom_text(aes(label = sprintf("%.3f%%", mean_total_abundance*100),
+                hjust = ifelse(mean_total_abundance < threshold, -0.1, 1)),
+            color = "black", size = 4) +
+  coord_flip() +
+  labs(title = paste0("Top 10 Most Abundant ", taxonomy_level),
+       x = paste0("", taxonomy_level),
+       y = "Mean of relative abundances of all samples") +
+  theme_minimal(base_size = 16) +
+  theme(
+    panel.background = element_rect(fill = "white", colour = "white"),
+    plot.background = element_rect(fill = "white", colour = "white"),
+    axis.text.x = element_text(angle = 90, hjust = 1),
+    legend.position = "bottom"
+  ) +
+  guides(fill = guide_legend(ncol = 6, title = taxonomy_level))
+```
+
+Save the plot
+
+```{r include=FALSE}
+ggplot(top10_bacteria_with_other, aes(x = reorder(name, mean_total_abundance), y = mean_total_abundance*100)) +
+  geom_bar(stat = 'identity') +
+  geom_text(aes(label = sprintf("%.3f%%", mean_total_abundance*100),
+                hjust = ifelse(mean_total_abundance < threshold, -0.1, 1)),
+            color = "black", size = 4) +
+  coord_flip() +
+  labs(title = paste0("Top 10 Most Abundant ", taxonomy_level),
+       x = paste0("", taxonomy_level),
+       y = "Mean of relative abundances of all samples") +
+  theme_minimal(base_size = 16) +
+  theme(
+    panel.background = element_rect(fill = "white", colour = "white"),
+    plot.background = element_rect(fill = "white", colour = "white"),
+    axis.text.x = element_text(angle = 90, hjust = 1),
+    legend.position = "bottom"
+  ) +
+  guides(fill = guide_legend(ncol = 6, title = taxonomy_level))
+
+ggsave(paste0("top_10_abundant_", tolower(taxonomy_level), "_without_contaminants.svg"), width = 10, height = 8)
+print(paste("Analysis complete. Results saved to 'top_10_abundant_", tolower(taxonomy_level), "_without_contaminants", sep = ""))
+```
+
+# PLOT WITH DIFFERENT COLOURS
+
+Define a color palette with enough distinct colors
+
+```{r include=FALSE}
+num_colors <- length(unique(top_10_taxa$category))
+```
+
+Function to generate a custom palette using rainbow
+
+```{r include=FALSE}
+generate_custom_rainbow_palette <- function(num_colors) {
+  # Adjust for odd number of colors
+  if (num_colors %% 2 != 0) {
+    num_colors <- num_colors + 1
+  }
+  
+  # Generate two separate palettes for odd and even colors
+  odd_palette <- rainbow(ceiling(num_colors / 2), start = 0, end = 2/3)
+  even_palette <- rainbow(floor(num_colors / 2), start = 1/3, end = 1)
+  
+  # Combine the two palettes, alternating odd and even colors
+  custom_palette <- c()
+  for (i in 1:(num_colors / 2)) {
+    custom_palette <- c(custom_palette, odd_palette[i], even_palette[i])
+  }
+  
+  return(custom_palette)
+}
+```
+
+Function to generate a custom palette using viridis
+
+```{r include=FALSE}
+generate_custom_viridis_palette <- function(num_colors) {
+  # Generate separate palettes for odd and even colors
+  odd_palette <- viridis(num_colors, begin = 0, end = 0.5)
+  even_palette <- viridis(num_colors, begin = 0.5, end = 1)
+  
+  # Combine the two palettes, alternating odd and even colors
+  custom_palette <- c()
+  for (i in 1:num_colors) {
+    custom_palette <- c(custom_palette, odd_palette[i], even_palette[i])
+  }
+  
+  return(custom_palette)
+}
+```
+
+Generate a palette of colors
+
+```{r include=FALSE}
+random_palette_viridis <- generate_custom_viridis_palette(num_colors)
+random_palette_rainbow <- generate_custom_rainbow_palette(num_colors)
+```
+
+Plot the data with viridis palette
+
+```{r}
+ggplot(top_10_taxa, aes(x = sample, y = relative_abundance, fill = category)) +
+  geom_bar(stat = "identity", position = "stack") +
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  scale_fill_manual(values = random_palette_viridis) +
+  coord_flip() +
+  labs(x = "Sample", y = "Relative Abundance", title = paste("Top 10 Most Abundant", taxonomy_level, "in Each Sample")) +
+  theme_minimal(base_size = 8) +
+  theme(
+    panel.background = element_rect(fill = "white", colour = "white"),
+    plot.background = element_rect(fill = "white", colour = "white"),
+    axis.text.x = element_text(angle = 90, hjust = 1),
+    legend.position = "bottom",
+    legend.title = element_text(size = 8),  # Adjust legend title size
+    legend.text = element_text(size = 8)    # Adjust legend text size
+  ) +
+  guides(fill = guide_legend(ncol = 5, title = taxonomy_level))
+```
+
+Save the plot
+
+```{r include=FALSE}
+ggplot(top_10_taxa, aes(x = sample, y = relative_abundance, fill = category)) +
+  geom_bar(stat = "identity", position = "stack") +
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  scale_fill_manual(values = random_palette_viridis) +
+  coord_flip() +
+  labs(x = "Sample", y = "Relative Abundance", title = paste("Top 10 Most Abundant", taxonomy_level, "in Each Sample")) +
+  theme_minimal(base_size = 18) +
+  theme(
+    panel.background = element_rect(fill = "white", colour = "white"),
+    plot.background = element_rect(fill = "white", colour = "white"),
+    axis.text.x = element_text(angle = 90, hjust = 1),
+    legend.position = "bottom",
+    legend.title = element_text(size = 12),  # Adjust legend title size
+    legend.text = element_text(size = 12)    # Adjust legend text size
+  ) +
+  guides(fill = guide_legend(ncol = 7, title = taxonomy_level))
+
+ggsave(paste0("top_10_abundant_", tolower(taxonomy_level), "_per_sample_viridis_without_contaminants_v2.svg"), width = 20, height = 15)
+print(paste("Analysis complete. Results saved to 'top_10_abundant_", tolower(taxonomy_level), "_per_sample_viridis_without_contaminants_v2.svg'", sep = ""))
+```
+
+Plot the data with rainbow palette
+
+```{r}
+ggplot(top_10_taxa, aes(x = sample, y = relative_abundance, fill = category)) +
+  geom_bar(stat = "identity", position = "stack") +
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  scale_fill_manual(values = random_palette_rainbow) +
+  coord_flip() +
+  labs(x = "Sample", y = "Relative Abundance", title = paste("Top 10 Most Abundant", taxonomy_level, "in Each Sample")) +
+  theme_minimal(base_size = 10) +
+  theme(
+    panel.background = element_rect(fill = "white", colour = "white"),
+    plot.background = element_rect(fill = "white", colour = "white"),
+    axis.text.x = element_text(angle = 90, hjust = 1),
+    legend.position = "bottom",
+    legend.title = element_text(size = 8),  # Adjust legend title size
+    legend.text = element_text(size = 8)    # Adjust legend text size
+  ) +
+  guides(fill = guide_legend(ncol = 6, title = taxonomy_level))
+```
+
+Save the plot
+
+```{r include=FALSE}
+ggplot(top_10_taxa, aes(x = sample, y = relative_abundance, fill = category)) +
+  geom_bar(stat = "identity", position = "stack") +
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  scale_fill_manual(values = random_palette_rainbow) +
+  coord_flip() +
+  labs(x = "Sample", y = "Relative Abundance", title = paste("Top 10 Most Abundant", taxonomy_level, "in Each Sample")) +
+  theme_minimal(base_size = 16) +
+  theme(
+    panel.background = element_rect(fill = "white", colour = "white"),
+    plot.background = element_rect(fill = "white", colour = "white"),
+    axis.text.x = element_text(angle = 90, hjust = 1),
+    legend.position = "bottom",
+    legend.title = element_text(size = 12),  # Adjust legend title size
+    legend.text = element_text(size = 12)    # Adjust legend text size
+  ) +
+  guides(fill = guide_legend(ncol = 7, title = taxonomy_level))
+
+ggsave(paste0("top_10_abundant_", tolower(taxonomy_level), "_per_sample_rainbow_without_contaminants_v2.svg"), width = 20, height = 15)
+print(paste("Analysis complete. Results saved to 'top_10_abundant_", tolower(taxonomy_level), "_per_sample_rainbow_without_contaminants_v2.svg'", sep = ""))
+```
+
+# PLOT BASED ON THE TYPE OF TUMOR SUBCLASS
+
+Reorder samples by Disease_sub_class and relative_abundance
+
+```{r include=FALSE}
+top_10_taxa_reordered <- top_10_taxa_merged_df %>%
+  arrange(Disease_sub_class, desc(relative_abundance)) %>%
+  group_by(Disease_sub_class) %>%
+  mutate(sample = factor(sample, levels = unique(sample))) %>%
+  ungroup()
+
+```
+
+Plot the data with single panel and grouping on x-axis
+
+```{r}
+ggplot(top_10_taxa_reordered, aes(x = sample, y = relative_abundance, fill = category)) +
+  geom_bar(stat = "identity", position = "stack") +
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  scale_fill_manual(values = random_palette_rainbow) +
+  coord_flip() +
+  labs(x = "Sample", y = "Relative Abundance", title = paste("Top 10 Most Abundant", taxonomy_level, "in Each Sample")) +
+  theme_minimal(base_size = 8) +
+  theme(
+    panel.background = element_rect(fill = "white", colour = "white"),
+    plot.background = element_rect(fill = "white", colour = "white"),
+    axis.text.x = element_text(angle = 90, hjust = 1),
+    legend.position = "right",
+    legend.title = element_text(size = 8),  # Adjust legend title size
+    legend.text = element_text(size = 8)    # Adjust legend text size
+  ) +
+  guides(fill = guide_legend(ncol = 2, title = taxonomy_level)) +
+  facet_wrap(~ Disease_sub_class, scales = "free_x", nrow = 1)
+```
+
+Save the plot
+
+```{r include=FALSE}
+ggplot(top_10_taxa_reordered, aes(x = sample, y = relative_abundance, fill = category)) +
+  geom_bar(stat = "identity", position = "stack") +
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  scale_fill_manual(values = random_palette_rainbow) +
+  coord_flip() +
+  labs(x = "Sample", y = "Relative Abundance", title = paste("Top 10 Most Abundant", taxonomy_level, "in Each Sample")) +
+  theme_minimal(base_size = 16) +
+  theme(
+    panel.background = element_rect(fill = "white", colour = "white"),
+    plot.background = element_rect(fill = "white", colour = "white"),
+    axis.text.x = element_text(angle = 90, hjust = 1),
+    legend.position = "right",
+    legend.title = element_text(size = 12),  # Adjust legend title size
+    legend.text = element_text(size = 12)    # Adjust legend text size
+  ) +
+  guides(fill = guide_legend(ncol = 2, title = taxonomy_level)) +
+  facet_wrap(~ Disease_sub_class, scales = "free_x", nrow = 1)
+
+ggsave(paste0("top_10_abundant_", tolower(taxonomy_level), "_without_contaminants_per_sample_group_by_disease_subclass_multiple_columns.svg"), width = 30, height = 20)
+print(paste("Analysis complete. Results saved to 'top_10_abundant_", tolower(taxonomy_level), "_without_contaminants_per_sample_group_by_disease_subclass_multiple_columns.svg'", sep = ""))
+```
+
+Plot the data with a single column layout
+
+```{r}
+ggplot(top_10_taxa_reordered, aes(x = sample, y = relative_abundance, fill = category)) +
+  geom_bar(stat = "identity", position = "stack", width = 0.8) +  # Adjust bar width if needed
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  scale_fill_manual(values = random_palette_rainbow) +
+  coord_flip() +
+  labs(x = "Sample", y = "Relative Abundance", title = paste("Top 10 Most Abundant", taxonomy_level, "in Each Sample")) +
+  theme_minimal(base_size = 10) +
+  theme(
+    panel.background = element_rect(fill = "white", colour = "white"),
+    plot.background = element_rect(fill = "white", colour = "white"),
+    axis.text.y = element_text(hjust = 1),  # Align sample names to the right
+    axis.text.x = element_text(angle = 0, vjust = 0.5),  # Keep y-axis text horizontal
+    legend.position = "bottom",
+    strip.placement = "outside",
+    strip.text.y = element_text(angle = 0),  # Keep Disease_sub_class labels horizontal
+    panel.spacing.y = unit(0.2, "lines"),  # Reduce space between facets
+    legend.text = element_text(size = 8),  # Adjust legend text size
+    legend.key.height = unit(0.5, "cm"),  # Reduce legend key height
+    legend.key.width = unit(0.5, "cm"),   # Reduce legend key width
+    plot.margin = margin(0.5, 0.6, 0.5, 0.6, "cm"),  # Reduce left margin to bring sample names closer to bars
+    #panel.grid.major.y = element_blank(),  # Remove horizontal grid lines
+    #panel.grid.minor.y = element_blank()   # Remove minor horizontal grid lines
+  ) +
+  guides(fill = guide_legend(ncol = 6, title = taxonomy_level)) +
+  facet_grid(rows = vars(Disease_sub_class), scales = "free_y", space = "free", switch = "x")
+```
+
+Save the plot
+
+```{r include=FALSE}
+ggplot(top_10_taxa_reordered, aes(x = sample, y = relative_abundance, fill = category)) +
+  geom_bar(stat = "identity", position = "stack", width = 0.8) +  # Adjust bar width if needed
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  scale_fill_manual(values = random_palette_rainbow) +
+  coord_flip() +
+  labs(x = "Sample", y = "Relative Abundance", title = paste("Top 10 Most Abundant", taxonomy_level, "in Each Sample")) +
+  theme_minimal(base_size = 16) +
+  theme(
+    panel.background = element_rect(fill = "white", colour = "white"),
+    plot.background = element_rect(fill = "white", colour = "white"),
+    axis.text.y = element_text(hjust = 1),  # Align sample names to the right
+    axis.text.x = element_text(angle = 0, vjust = 0.5),  # Keep y-axis text horizontal
+    legend.position = "bottom",
+    strip.placement = "outside",
+    strip.text.y = element_text(angle = 0),  # Keep Disease_sub_class labels horizontal
+    panel.spacing.y = unit(0.2, "lines"),  # Reduce space between facets
+    legend.text = element_text(size = 12),  # Adjust legend text size
+    legend.key.height = unit(0.5, "cm"),  # Reduce legend key height
+    legend.key.width = unit(0.5, "cm"),   # Reduce legend key width
+    plot.margin = margin(0.5, 0.6, 0.5, 0.6, "cm"),  # Reduce left margin to bring sample names closer to bars
+    #panel.grid.major.y = element_blank(),  # Remove horizontal grid lines
+    #panel.grid.minor.y = element_blank()   # Remove minor horizontal grid lines
+  ) +
+  guides(fill = guide_legend(ncol = 6, title = taxonomy_level)) +
+  facet_grid(rows = vars(Disease_sub_class), scales = "free_y", space = "free", switch = "x")
+
+ggsave(paste0("top_10_abundant_", tolower(taxonomy_level), "_without_contaminants_per_sample_group_by_disease_subclass.svg"), width = 20, height = 15)
+print(paste("Analysis complete. Results saved to 'top_10_abundant_", tolower(taxonomy_level), "_without_contaminants_per_sample_group_by_disease_subclass.svg'", sep = ""))
+
+```
+
+# Plot including a bar with the mean abundance of all bacteria of all samples\`
+
+Step 1: Identify all unique categories across all samples
+
+```{r include=FALSE}
+all_categories <- unique(top_10_taxa_reordered$category)
+```
+
+Step 2: Expand each sample to include all categories, filling missing relative abundances with 0
+
+```{r include=FALSE}
+expanded_data <- top_10_taxa_reordered %>%
+  complete(sample, category = all_categories, fill = list(relative_abundance = 0))
+```
+
+Step 3: Calculate the mean relative abundance for each category
+
+```{r include=FALSE}
+mean_abundance_per_category <- expanded_data %>%
+  group_by(category) %>%
+  summarise(mean_relative_abundance = mean(relative_abundance, na.rm = TRUE)) %>%
+  ungroup()
+```
+
+Step 4: Identify the top 10 most abundant genera in the mean group
+
+```{r include=FALSE}
+top_10_genera <- mean_abundance_per_category %>%
+  arrange(desc(mean_relative_abundance)) %>%
+  head(11) %>%
+  pull(category)
+```
+
+Step 5: Filter the data to include only the top 10 genera
+
+```{r include=FALSE}
+top_10_filtered_data <- top_10_taxa_reordered %>%
+  filter(category %in% top_10_genera)
+
+filtered_mean_abundance <- mean_abundance_per_category %>%
+  filter(category %in% top_10_genera) %>%
+  mutate(sample = "Mean", relative_abundance = mean_relative_abundance)
+```
+
+Step 6: Calculate the sum of relative abundances excluding 'Other'
+
+```{r include=FALSE}
+sum_excluding_other <- filtered_mean_abundance %>%
+  filter(category != "Other") %>%
+  summarise(sum_relative_abundance = sum(relative_abundance)) %>%
+  pull(sum_relative_abundance)
+```
+
+Step 7: Calculate the new relative abundance for 'Other'
+
+```{r include=FALSE}
+new_relative_abundance_other <- 1 - sum_excluding_other
+```
+
+Step 8: Update the relative abundance of 'Other' in the dataframe
+
+```{r include=FALSE}
+filtered_mean_abundance <- filtered_mean_abundance %>%
+  mutate(relative_abundance = ifelse(category == "Other", new_relative_abundance_other, relative_abundance))
+```
+
+Print the updated dataframe to check the result
+
+```{r include=FALSE}
+print(filtered_mean_abundance)
+```
+
+Step 9: Combine the filtered mean values with the filtered original data
+
+```{r include=FALSE}
+combined_data <- bind_rows(
+  top_10_taxa_reordered,
+  filtered_mean_abundance %>% select(sample, category, relative_abundance)
+)
+```
+
+Step 10: Create the plot with the combined data
+
+```{r}
+ggplot(combined_data, aes(x = sample, y = relative_abundance, fill = category)) +
+  geom_bar(stat = "identity", position = "stack", width = 0.8) +  # Adjust bar width if needed
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  scale_fill_manual(values = random_palette_rainbow) +
+  coord_flip() +
+  labs(x = "Sample", y = "Relative Abundance", title = paste("Top 10 Most Abundant", taxonomy_level, "in Each Sample")) +
+  theme_minimal(base_size = 8) +
+  theme(
+    panel.background = element_rect(fill = "white", colour = "white"),
+    plot.background = element_rect(fill = "white", colour = "white"),
+    axis.text.y = element_text(hjust = 1),  # Align sample names to the right
+    axis.text.x = element_text(angle = 0, vjust = 0.5),  # Keep y-axis text horizontal
+    legend.position = "bottom",
+    strip.placement = "outside",
+    strip.text.y = element_text(angle = 0),  # Keep Disease_sub_class labels horizontal
+    panel.spacing.y = unit(0.2, "lines"),  # Reduce space between facets
+    legend.text = element_text(size = 10),  # Adjust legend text size
+    legend.key.height = unit(0.5, "cm"),  # Reduce legend key height
+    legend.key.width = unit(0.5, "cm"),   # Reduce legend key width
+    plot.margin = margin(0.5, 0.6, 0.5, 0.6, "cm")  # Reduce left margin to bring sample names closer to bars
+  ) +
+  guides(fill = guide_legend(ncol = 5, title = taxonomy_level)) +
+  facet_grid(rows = vars(Disease_sub_class), scales = "free_y", space = "free", switch = "x")
+```
+
+Save the plot
+
+```{r include=FALSE}
+ggplot(combined_data, aes(x = sample, y = relative_abundance, fill = category)) +
+  geom_bar(stat = "identity", position = "stack", width = 0.8) +  # Adjust bar width if needed
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  scale_fill_manual(values = random_palette_rainbow) +
+  coord_flip() +
+  labs(x = "Sample", y = "Relative Abundance", title = paste("Top 10 Most Abundant", taxonomy_level, "in Each Sample")) +
+  theme_minimal(base_size = 8) +
+  theme(
+    panel.background = element_rect(fill = "white", colour = "white"),
+    plot.background = element_rect(fill = "white", colour = "white"),
+    axis.text.y = element_text(hjust = 1),  # Align sample names to the right
+    axis.text.x = element_text(angle = 0, vjust = 0.5),  # Keep y-axis text horizontal
+    legend.position = "bottom",
+    strip.placement = "outside",
+    strip.text.y = element_text(angle = 0),  # Keep Disease_sub_class labels horizontal
+    panel.spacing.y = unit(0.2, "lines"),  # Reduce space between facets
+    legend.text = element_text(size = 10),  # Adjust legend text size
+    legend.key.height = unit(0.5, "cm"),  # Reduce legend key height
+    legend.key.width = unit(0.5, "cm"),   # Reduce legend key width
+    plot.margin = margin(0.5, 0.6, 0.5, 0.6, "cm")  # Reduce left margin to bring sample names closer to bars
+  ) +
+  guides(fill = guide_legend(ncol = 5, title = taxonomy_level)) +
+  facet_grid(rows = vars(Disease_sub_class), scales = "free_y", space = "free", switch = "x")
+  
+ggsave(paste0("top_10_abundant_", tolower(taxonomy_level), "_without_contaminants_per_sample_group_by_disease_subclass_v2.svg"), width = 20, height = 15)
+print(paste("Analysis complete. Results saved to 'top_10_abundant_", tolower(taxonomy_level), "_without_contaminants_per_sample_group_by_disease_subclass_v2.svg'", sep = ""))
+```
+
+# PLOT WITH A GRADIENT OF COLOURS
+
+Define a color palette with enough distinct colors
+
+```{r include=FALSE}
+num_colors <- length(unique(top_10_taxa$category))
+palette <- colorRampPalette(brewer.pal(11, "Spectral"))(num_colors)
+```
+
+Plot the data
+
+```{r}
+ggplot(top_10_taxa, aes(x = sample, y = relative_abundance, fill = category)) +
+  geom_bar(stat = "identity", position = "stack") +
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  scale_fill_manual(values = palette) +
+  coord_flip() +
+  labs(x = "Sample", y = "Relative Abundance", title = paste("Top 10 Most Abundant", taxonomy_level, "in Each Sample")) +
+  theme_minimal(base_size = 15) +
+  theme(
+    panel.background = element_rect(fill = "white", colour = "white"),
+    plot.background = element_rect(fill = "white", colour = "white"),
+    axis.text.x = element_text(angle = 90, hjust = 1),
+    legend.position = "bottom"
+  ) +
+  guides(fill = guide_legend(ncol = 6, title = taxonomy_level))
+```
+
+Save the plot
+
+```{r include=FALSE}
+ggsave(paste0("top_10_abundant_", tolower(taxonomy_level), "_without_contaminants_per_sample_v2_gradient.svg"), width = 20, height = 15)
+print(paste("Analysis complete. Results saved to 'top_10_abundant_", tolower(taxonomy_level), "_without_contaminants_per_sample_v2_gradient.svg'", sep = ""))
+```
+
+# CALCULATE HETEROGENEITY SCORES
+
+Calculate the Shannon diversity index for each sample
+
+```{r include=FALSE}
+shannon_diversity <- top_10_taxa %>%
+  group_by(sample) %>%
+  mutate(proportion = relative_abundance / sum(relative_abundance)) %>%
+  summarise(shannon_index = -sum(proportion * log(proportion, base = exp(1))))
+```
+
+View the calculated Shannon diversity index for each sample
+
+```{r include=FALSE}
+print(shannon_diversity)
+```
+
+# Arrange the data by Shannon index in descending order
+
+```{r include=FALSE}
+shannon_diversity <- shannon_diversity %>%
+  arrange(desc(shannon_index))
+```
+
+Plot the heterogeneity scores in descending order
+
+```{r}
+ggplot(shannon_diversity, aes(x = reorder(sample, -shannon_index), y = shannon_index)) +
+  geom_bar(stat = "identity", fill = "skyblue") +
+  labs(x = "Sample", y = "Shannon Heterogeneity Score", title = paste("Shannon Heterogeneity of", taxonomy_level, "Abundance Across Samples")) +
+  theme_minimal() +
+  theme(
+    panel.background = element_rect(fill = "white", colour = "white"),
+    plot.background = element_rect(fill = "white", colour = "white"),
+    axis.text.x = element_text(angle = 90, hjust = 1)
+  )  
+
+```
+
+Save the plot
+
+```{r include=FALSE}
+ggsave("heterogeneity_plot_65_samples_without_contaminants.svg", width = 10, height = 6)
+print("Analysis complete. Results saved to 'heterogeneity_plot_65_samples_without_contaminants.svg'")
+```
+
+# NO HOMO SAPIENS NOR HOMO
+
+## PLOT THE 10 MOST ABUNDANT ORGANISMS IN ALL SAMPLES
+
+Remove 'Homo sapiens' from the dataframe
+
+```{r include=FALSE}
+no_human_taxa_data <- taxa_data %>% filter(name != human)
+```
+
+Get the top 10 most abundant organisms
+
+```{r include=FALSE}
+no_human_top_10_organisms <- no_human_taxa_data %>%
+  select(name, total_abundance, mean_total_abundance) %>%
+  arrange(desc(total_abundance)) %>%
+  head(10)
+```
+
+Calculate the read counts for the 'Other' category
+
+```{r include=FALSE}
+no_human_other_reads <- no_human_taxa_data %>%
+  filter(!name %in% no_human_top_10_organisms$name) %>%
+  summarize(name = "Other", 
+            total_abundance = sum(total_abundance),
+            mean_total_abundance = sum(mean_total_abundance))
+```
+
+Add the 'Other' category to the top 10 data
+
+```{r include=FALSE}
+no_human_top10_bacteria_with_other <- bind_rows(no_human_top_10_organisms, no_human_other_reads)
+
+```
+
+Define a threshold to determine when to place labels inside vs. outside
+
+```{r include=FALSE}
+threshold <- max(no_human_top10_bacteria_with_other$mean_total_abundance) * 0.1
+```
+
+Create a bar plot of the absolute read counts for the top 10 bacterial species
+
+```{r}
+ggplot(no_human_top10_bacteria_with_other, aes(x = reorder(name, mean_total_abundance), y = mean_total_abundance*100)) +
+  geom_bar(stat = 'identity') +
+  geom_text(aes(label = sprintf("%.3f%%", mean_total_abundance*100),
+                hjust = ifelse(mean_total_abundance < threshold, -0.1, 1.1)),
+            color = "black", size = 8) +
+  coord_flip() +
+  labs(title = paste0("Top 10 Most Abundant Bacterial ", taxonomy_level),
+       x = paste0("Bacterial ", taxonomy_level),
+       y = "Mean of relative abundances of all samples") +
+  theme_minimal(base_size = 30) +
+  theme(
+    panel.background = element_rect(fill = "white", colour = "white"),
+    plot.background = element_rect(fill = "white", colour = "white"),
+    axis.text.x = element_text(angle = 90, hjust = 1),
+    legend.position = "bottom"
+  ) +
+  guides(fill = guide_legend(ncol = 6, title = taxonomy_level))
+
+```
+
+Save the plot
+
+```{r include=FALSE}
+ggsave(paste0("no_human_sum_of_relative_abundances_of_all_samples_plot", tolower(taxonomy_level), "_without_contaminants.svg"), width = 30, height = 20)
+
+```
+
+# PLOT BASED ON THE TYPE OF TUMOR SUBCLASS (EXCLUDING Homo sapiens or Homo)
+
+Remove 'Homo sapiens' from the dataframe
+
+```{r include=FALSE}
+no_human_taxa_df <- top_10_taxa_merged_df %>%
+  filter(category != human)
+```
+
+Reorder samples by Disease_sub_class and relative_abundance
+
+```{r include=FALSE}
+no_human_top_10_taxa_reordered <- no_human_taxa_df %>%
+  arrange(Disease_sub_class, desc(relative_abundance)) %>%
+  group_by(Disease_sub_class) %>%
+  mutate(sample = factor(sample, levels = unique(sample))) %>%
+  ungroup()
+```
+
+Plot the data with single panel and grouping on x-axis
+
+```{r}
+ggplot(no_human_top_10_taxa_reordered, aes(x = sample, y = relative_abundance, fill = category)) +
+  geom_bar(stat = "identity", position = "stack") +
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  scale_fill_manual(values = random_palette_rainbow) +
+  coord_flip() +
+  labs(x = "Sample", y = "Relative Abundance", title = paste("Top 10 Most Abundant", taxonomy_level, "in Each Sample")) +
+  theme_minimal(base_size = 20) +
+  theme(
+    panel.background = element_rect(fill = "white", colour = "white"),
+    plot.background = element_rect(fill = "white", colour = "white"),
+    axis.text.x = element_text(angle = 90, hjust = 1),
+    legend.position = "right",
+    legend.text = element_text(size = 20)
+  ) +
+  guides(fill = guide_legend(ncol = 1, title = taxonomy_level)) +
+  facet_wrap(~ Disease_sub_class, scales = "free_x", nrow = 1)
+
+```
+
+Save the plot
+
+```{r include=FALSE}
+ggsave(paste0("no_human_top_10_abundant_", tolower(taxonomy_level), "_per_sample_group_by_disease_subclass_multiple_columns_without_contaminants.svg"), width = 30, height = 20)
+print(paste("Analysis complete. Results saved to 'no_human_top_10_abundant_", tolower(taxonomy_level), "_per_sample_group_by_disease_subclass_multiple_columns_without_contaminants.svg'", sep = ""))
+```
+
+Plot the data with a single column layout
+
+```{r}
+ggplot(no_human_top_10_taxa_reordered, aes(x = sample, y = relative_abundance, fill = category)) +
+  geom_bar(stat = "identity", position = "stack", width = 0.8) +  # Adjust bar width if needed
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  scale_fill_manual(values = random_palette_rainbow) +
+  coord_flip() +
+  labs(x = "Sample", y = "Relative Abundance", title = paste("Top 10 Most Abundant", taxonomy_level, "in Each Sample")) +
+  theme_minimal(base_size = 18) +
+  theme(
+    panel.background = element_rect(fill = "white", colour = "white"),
+    plot.background = element_rect(fill = "white", colour = "white"),
+    axis.text.y = element_text(hjust = 1),  # Align sample names to the right
+    axis.text.x = element_text(angle = 0, vjust = 0.5),  # Keep y-axis text horizontal
+    legend.position = "bottom",
+    strip.placement = "outside",
+    strip.text.y = element_text(angle = 0),  # Keep Disease_sub_class labels horizontal
+    panel.spacing.y = unit(0.2, "lines"),  # Reduce space between facets
+    legend.text = element_text(size = 10),  # Adjust legend text size
+    legend.key.height = unit(0.5, "cm"),  # Reduce legend key height
+    legend.key.width = unit(0.5, "cm"),   # Reduce legend key width
+    plot.margin = margin(0.5, 0.6, 0.5, 0.6, "cm"),  # Reduce left margin to bring sample names closer to bars
+    #panel.grid.major.y = element_blank(),  # Remove horizontal grid lines
+    #panel.grid.minor.y = element_blank()   # Remove minor horizontal grid lines
+  ) +
+  guides(fill = guide_legend(ncol = 7, title = taxonomy_level)) +
+  facet_grid(rows = vars(Disease_sub_class), scales = "free_y", space = "free", switch = "x")
+
+```
+
+Save the plot
+
+```{r include=FALSE}
+ggsave(paste0("no_human_top_10_abundant_", tolower(taxonomy_level), "_without_contaminants_per_sample_group_by_disease_subclass.svg"), width = 20, height = 15)
+print(paste("Analysis complete. Results saved to 'no_human_top_10_abundant_", tolower(taxonomy_level), "_without_contaminants_per_sample_group_by_disease_subclass.svg'", sep = ""))
+
+
+```
+
+# Fusobacterium mean abundance per Disease sub type
+
+Modify sample names in plot data to include only the ID before the underscore
+
+```{r include=FALSE}
+non_contaminant_bacteria_df$sample <- sub("_.*", "", non_contaminant_bacteria_df$sample)
+```
+
+Merge the dataframes
+
+```{r include=FALSE}
+taxa_merged_df <- left_join(non_contaminant_bacteria_df, top_10_filtered_data, by = "sample")
+```
+
+View the merged dataframe
+
+```{r include=FALSE}
+print(taxa_merged_df)
+```
+
+Calculate the mean total abundance of Fusibacterium in each disease subclass
+
+```{r include=FALSE}
+mean_abundance <- taxa_merged_df %>%
+  filter(name == "Fusobacterium") %>%
+  group_by(Disease_sub_class) %>%
+  summarise(mean_total_abundance = mean(abundance, na.rm = TRUE))
+```
+
+Print the result
+
+```{r}
+print(mean_abundance)
+```
+
+Save the mean_abundance dataframe to a CSV file
+
+```{r include=FALSE}
+write.csv(mean_abundance, "Fusobacterium_mean_abundance.csv", row.names = FALSE)
+```
+
+# Top 10 bacteria in each sample (without counting human and other)
+
+Remove 'Other' from the dataframe
+
+```{r include=FALSE}
+only_top_10_taxa_reordered <- no_human_top_10_taxa_reordered %>%
+  filter(category != 'Other')
+```
+
+Drop unused factor levels
+
+```{r include=FALSE}
+only_top_10_taxa_reordered <- droplevels(only_top_10_taxa_reordered)
+```
+
+Expand the DataFrame to include all bacteria in every sample
+
+```{r include=FALSE}
+no_contam_expanded_df <- only_top_10_taxa_reordered %>%
+  complete(sample, category, fill = list(total_abundance = 0, relative_abundance = 0))
+```
+
+Calculate the mean relative abundance for each bacterium
+
+```{r include=FALSE}
+mean_abundance <- no_contam_expanded_df %>%
+  group_by(category) %>%
+  summarise(relative_abundance = mean(relative_abundance)) %>%
+  arrange(desc(relative_abundance)) %>%
+  slice_head(n = 10)
+```
+
+Prepare the mean data for appending
+
+```{r include=FALSE}
+mean_abundance <- mean_abundance %>%
+  mutate(sample = "Mean")
+```
+
+Append the mean data to the original DataFrame
+
+```{r include=FALSE}
+no_contam_combined_data <- bind_rows(
+  only_top_10_taxa_reordered,
+  mean_abundance %>% select(sample, category, relative_abundance)
+)
+```
+
+Recalculate relative abundances to sum to 100% within each sample
+
+```{r include=FALSE}
+no_contam_top_10_taxa_with_mean <- no_contam_combined_data %>%
+  group_by(sample) %>%
+  mutate(relative_abundance = relative_abundance / sum(relative_abundance)) %>%
+  ungroup()
+```
+
+Plot the data with a single column layout
+
+```{r}
+ggplot(no_contam_top_10_taxa_with_mean, aes(x = sample, y = relative_abundance, fill = category)) +
+  geom_bar(stat = "identity", position = "stack", width = 0.8) +  # Adjust bar width if needed
+  scale_y_continuous(labels = percent_format(accuracy = 1), limits = c(0, 1)) +
+  scale_fill_manual(values = palette) +
+  coord_flip() +
+  labs(x = "Sample", 
+       y = "Relative Abundance", 
+       title = paste("Top 10 Most Abundant", taxonomy_level, "in Each Sample"),
+       subtitle = "Disease_sub_classes") +  # Adding subtitle as the Disease_sub_class title
+  theme_minimal(base_size = 24) +
+  theme(
+    panel.background = element_rect(fill = "white", colour = "white"),
+    plot.background = element_rect(fill = "white", colour = "white"),
+    axis.text.y = element_text(hjust = 1),  # Align sample names to the right
+    axis.text.x = element_text(angle = 0, vjust = 0.5),  # Keep y-axis text horizontal
+    legend.position = "bottom",
+    strip.placement = "outside",
+    strip.text.y = element_text(angle = 0, size = 22, face = "bold"),  # Larger and bold facet labels
+    panel.spacing.y = unit(0.2, "lines"),  # Reduce space between facets
+    legend.text = element_text(size = 20),  # Adjust legend text size
+    legend.key.height = unit(0.5, "cm"),  # Reduce legend key height
+    legend.key.width = unit(0.5, "cm"),   # Reduce legend key width
+    plot.margin = margin(0.5, 0.6, 0.5, 0.6, "cm"),  # Reduce left margin to bring sample names closer to bars
+    plot.subtitle = element_text(size = 22, face = "bold", hjust = 0.5, margin = margin(b = 10))  # Subtitle style
+  ) +
+  guides(fill = guide_legend(ncol = 7, title = taxonomy_level)) +
+  facet_grid(rows = vars(Disease_sub_class), scales = "free_y", space = "free", switch = "x")
+```
+
+Save the plot
+
+```{r include=FALSE}
+ggsave(paste0("no_human_top_10_abundant_", tolower(taxonomy_level), "_without_contaminants_per_sample_group_by_disease_subclass.svg"), width = 20, height = 15)
+print(paste("Analysis complete. Results saved to 'no_human_top_10_abundant_", tolower(taxonomy_level), "_without_contaminants_per_sample_group_by_disease_subclass.svg'", sep = ""))
+```
+
+# Plot of the means of all Disease sub classes (excluding Homo and Other)
+
+Calculate the mean relative abundance for each bacterium within each Disease sub class
+
+```{r include=FALSE}
+mean_abundance_by_disease <- no_contam_expanded_df %>%
+  group_by(Disease_sub_class, category) %>%
+  summarise(relative_abundance = mean(relative_abundance)) %>%
+  arrange(Disease_sub_class, desc(relative_abundance))
+```
+
+Select the top 10 most abundant bacteria for each Disease sub class
+
+```{r include=FALSE}
+top_10_mean_abundance_by_disease <- mean_abundance_by_disease %>%
+  group_by(Disease_sub_class) %>%
+  slice_head(n = 10)
+```
+
+Drop unused factor levels
+
+```{r include=FALSE}
+top_10_mean_abundance_by_disease <- droplevels(top_10_mean_abundance_by_disease)
+```
+
+Expand the DataFrame to include all bacteria in every sample
+
+```{r include=FALSE}
+top_10_mean_abundance_by_disease_expanded_df <- top_10_mean_abundance_by_disease %>%
+  complete(category, fill = list(relative_abundance = 0)) %>%
+  filter(!is.na(Disease_sub_class))  
+```
+
+Calculate the mean relative abundance for each bacterium
+
+```{r include=FALSE}
+mean_abundance_top_10_by_disease <- top_10_mean_abundance_by_disease_expanded_df %>%
+  group_by(category) %>%
+  summarise(relative_abundance = mean(relative_abundance)) %>%
+  arrange(desc(relative_abundance)) %>%
+  slice_head(n = 10)
+```
+
+Prepare the mean data for appending
+
+```{r include=FALSE}
+mean_abundance_top_10_by_disease <- mean_abundance_top_10_by_disease %>%
+  mutate(Disease_sub_class = "Mean")
+```
+
+Append the mean data to the original DataFrame
+
+```{r include=FALSE}
+top_10_by_disease_taxa_with_mean <- bind_rows(
+  top_10_mean_abundance_by_disease,
+  mean_abundance_top_10_by_disease %>% select(Disease_sub_class, category, relative_abundance)
+)
+```
+
+Reorder the Disease_sub_class factor levels
+
+```{r}
+top_10_by_disease_taxa_with_mean$Disease_sub_class <- factor(
+  top_10_by_disease_taxa_with_mean$Disease_sub_class,
+  levels = c(setdiff(unique(top_10_by_disease_taxa_with_mean$Disease_sub_class), "Mean"), "Mean")
+)
+```
+
+Recalculate relative abundances to sum to 100% within each sample
+
+```{r include=FALSE}
+top_10_mean_abundance_by_disease_in_percentage <- top_10_by_disease_taxa_with_mean %>%
+  filter(!is.na(Disease_sub_class)) %>%
+  group_by(Disease_sub_class) %>%
+  mutate(relative_abundance = relative_abundance / sum(relative_abundance)) %>%
+  ungroup()
+```
+
+Plot the means, grouped by Disease sub class
+
+```{r}
+ggplot(top_10_mean_abundance_by_disease_in_percentage, aes(x = Disease_sub_class, y = relative_abundance, fill = category)) +
+  geom_bar(stat = "identity", position = "stack", width = 0.8) +  # Adjust bar width if needed
+  scale_y_continuous(labels = percent_format(accuracy = 1), limits = c(0, 1)) +
+  scale_fill_manual(values = palette) +
+  coord_flip() +
+  labs(x = "Disease_sub_class", y = "Relative Abundance", title = paste("Top 10 Most Abundant", taxonomy_level, "in Each Disease sub class")) +
+  theme_minimal(base_size = 18) +
+  theme(
+    panel.background = element_rect(fill = "white", colour = "white"),
+    plot.background = element_rect(fill = "white", colour = "white"),
+    axis.text.y = element_text(hjust = 1, size = 20),  # Increase y-axis text size and align to the right
+    axis.text.x = element_text(angle = 0, vjust = 0.5, size = 20),  # Increase x-axis text size and keep horizontal
+    axis.title.x = element_text(size = 24),  # Increase x-axis title font size
+    axis.title.y = element_text(size = 24),  # Increase y-axis title font size
+    legend.position = "bottom",
+    strip.placement = "outside",
+    strip.text.y = element_text(angle = 0),  # Keep Disease_sub_class labels horizontal
+    panel.spacing.y = unit(0.2, "lines"),  # Reduce space between facets
+    legend.text = element_text(size = 20),  # Adjust legend text size
+    legend.key.height = unit(0.5, "cm"),  # Reduce legend key height
+    legend.key.width = unit(0.5, "cm"),   # Reduce legend key width
+    plot.margin = margin(0.5, 0.6, 0.5, 0.6, "cm"),  # Reduce left margin to bring sample names closer to bars
+    strip.text.y.left = element_text(hjust = 1),  # Align the strip text to the left
+    strip.text.y.right = element_blank()  # Remove the strip text from the right
+  ) +
+  guides(fill = guide_legend(ncol = 7, title = taxonomy_level)) +
+  facet_grid(rows = vars(Disease_sub_class), scales = "free_y", space = "free", switch = "x")
+```
+
+Save the plot
+
+```{r include=FALSE}
+ggsave(paste0("no_human_top_10_abundant_", tolower(taxonomy_level), "_without_contaminants_per_disease_subclass.svg"), width = 20, height = 15)
+print(paste("Analysis complete. Results saved to 'no_human_top_10_abundant_", tolower(taxonomy_level), "_without_contaminants_per_disease_subclass.svg'", sep = ""))
+```
+
+# Generalized linear mixed-effects model (GLMM) for the negative binomial family
+
+Fit the negative binomial GLMM
+
+```{r}
+#mean(only_top_10_taxa_reordered$relative_abundance)
+#var(only_top_10_taxa_reordered$relative_abundance)
+```
+
+```{r include=FALSE}
+#model <- glmer.nb(relative_abundance ~ category + (1 | Disease_sub_class), data = #top_10_mean_abundance_by_disease_in_percentage)
+```
+
+Summary of the model
+
+```{r}
+#summary(model)
+```
+
+# Calculate the Pearson correlation matrix
+
+Reshape the data
+
+```{r include=FALSE}
+reshaped_data <- only_top_10_taxa_reordered %>%
+  select(sample, category, relative_abundance) %>%
+  pivot_wider(names_from = category, values_from = relative_abundance, values_fill = 0)
+```
+
+```{r include=FALSE}
+# Store the order of categories
+category_order <- colnames(reshaped_data)[-1]
+
+# Calculate the correlation matrix
+correlation_matrix <- cor(reshaped_data[,-1], method = "pearson", use = "pairwise.complete.obs")
+```
+
+Print the correlation matrix
+
+```{r}
+#print(correlation_matrix)
+```
+
+Visualize the Pearson correlation matrix
+
+```{r}
+#corrplot(correlation_matrix, method = "circle")
+```
+
+## Calculate the Pearson correlation matrix for the 23 unique bacteria in the top 10 of all the samples
+
+Unique bacteria in the top 10 of all samples
+
+```{r include=FALSE}
+uniques_top_10 <- unique(only_top_10_taxa_reordered$category)
+# Filter and reshape the second dataframe by unique names in uniques_top_10
+pearson_top_10_all_bacteria_df <- non_contaminant_bacteria_df %>%
+  filter(name %in% uniques_top_10) %>%
+  rename(category = name, relative_abundance = abundance) %>%
+  select(sample, category, relative_abundance) %>%
+  pivot_wider(names_from = category, values_from = relative_abundance, values_fill = 0)
+```
+
+Reorder the columns based on the first matrix's order
+
+```{r include=FALSE}
+pearson_top_10_all_bacteria_df_reshaped <- pearson_top_10_all_bacteria_df %>%
+  select(sample, all_of(category_order))
+```
+
+Calculate the correlation matrix
+
+```{r include=FALSE}
+correlation_matrix2 <- cor(pearson_top_10_all_bacteria_df_reshaped[,-1], method = "pearson", use = "pairwise.complete.obs")
+```
+
+Print the correlation matrix
+
+```{r include=FALSE}
+print(correlation_matrix2)
+```
+
+Print the 10 highest and the 10 lowest correlation matrix scores
+
+```{r include=FALSE}
+# Extract the correlation values along with the corresponding bacteria pairs
+correlation_values_with_names <- as.data.frame(as.table(correlation_matrix2))
+
+# Remove diagonal values (self-correlations)
+correlation_values_with_names <- correlation_values_with_names[correlation_values_with_names$Var1 != correlation_values_with_names$Var2, ]
+
+# Sort by correlation values
+sorted_correlation_values <- correlation_values_with_names[order(correlation_values_with_names$Freq, decreasing = TRUE), ]
+
+# Extract the top 10 highest correlations
+top_10_correlations <- head(sorted_correlation_values, 20)
+
+# Extract the top 10 lowest correlations
+bottom_10_correlations <- tail(sorted_correlation_values, 20)
+
+# Remove duplicate pairs by keeping only one of each unique pair
+unique_top_10_correlations <- top_10_correlations %>%
+  filter(as.character(Var1) < as.character(Var2))
+
+# Remove duplicate pairs by keeping only one of each unique pair
+unique_bottom_10_correlations <- bottom_10_correlations %>%
+  filter(as.character(Var1) < as.character(Var2))
+```
+
+```{r}
+# Print the results
+cat("Top 10 Correlation Scores and Bacteria Pairs:\n")
+print(unique_top_10_correlations)
+
+cat("\nBottom 10 Correlation Scores and Bacteria Pairs:\n")
+print(unique_bottom_10_correlations)
+
+```
+
+Visualize the Pearson correlation matrix
+
+```{r}
+corrplot(correlation_matrix2, method = "circle")
+```
+
+## Calculate the Pearson correlation matrix for the 23 unique bacteria in the top 10 of all the samples
+
+Reshape the dataframe by making each 'sample' a column and 'category' a row
+
+```{r include=FALSE}
+reshaped_data_by_sample <- non_contaminant_bacteria_df %>%
+  filter(name %in% uniques_top_10) %>%
+  rename(category = name, relative_abundance = abundance) %>%
+  select(sample, category, relative_abundance) %>%
+  pivot_wider(names_from = sample, values_from = relative_abundance, values_fill = 0)
+```
+
+View the reshaped dataframe (optional)
+
+```{r include=FALSE}
+print(reshaped_data_by_sample)
+```
+
+Calculate the Pearson correlation matrix across samples
+
+```{r include=FALSE}
+correlation_matrix_samples <- cor(reshaped_data_by_sample[,-1], method = "pearson", use = "pairwise.complete.obs")
+```
+
+Visualize the Pearson correlation matrix across samples
+
+```{r}
+corrplot(correlation_matrix_samples, method = "circle")
+```
+
+## Calculate the Pearson correlation matrix for all the non contaminant bacteria in all the samples
+
+Reshape the dataframe by making each 'sample' a column and 'category' a row
+
+```{r include=FALSE}
+reshaped_data_by_sample <- non_contaminant_bacteria_df %>%
+  filter(name != human) %>%
+  rename(category = name, relative_abundance = abundance) %>%
+  select(sample, category, relative_abundance) %>%
+  pivot_wider(names_from = sample, values_from = relative_abundance, values_fill = 0)
+```
+
+View the reshaped dataframe (optional)
+
+```{r include=FALSE}
+print(reshaped_data_by_sample)
+```
+
+Calculate the Pearson correlation matrix across samples
+
+```{r include=FALSE}
+correlation_matrix_samples <- cor(reshaped_data_by_sample[,-1], method = "pearson", use = "pairwise.complete.obs")
+```
+
+Visualize the Pearson correlation matrix across samples
+
+```{r}
+corrplot(correlation_matrix_samples, method = "circle")
+```
+
+# Clustering of Pearson correlation matrix for all the samples
+
+Rename ids_filtered_data, wher it was WGS, now it's sample
+
+```{r include=FALSE}
+ids_filtered_data_sample <- rename(ids_filtered_data, sample = WGS)
+```
+
+Merge the dataframes
+
+```{r include=FALSE}
+non_contaminant_bacteria_merged_df <- left_join(non_contaminant_bacteria_df, ids_filtered_data_sample, by = "sample")
+```
+
+Step 1: Ensure Disease_sub_class is available and associated with each sample
+
+```{r include=FALSE}
+sample_disease_labels <- non_contaminant_bacteria_merged_df %>%
+  select(sample, Disease_sub_class) %>%
+  distinct() %>%
+  as.data.frame()  # Convert tibble to data.frame
+```
+
+Step 2: Perform hierarchical clustering on the correlation matrix
+
+```{r include=FALSE}
+distance_matrix <- as.dist(1 - correlation_matrix_samples)  # Convert correlations to distances
+hc_samples <- hclust(distance_matrix, method = "average")  # Hierarchical clustering
+```
+
+Step 3: Reorder the samples based on clustering
+
+```{r include=FALSE}
+ordered_samples <- hc_samples$labels[hc_samples$order]
+```
+
+Step 4: Set row names to sample names for proper annotation matching
+
+```{r include=FALSE}
+row.names(sample_disease_labels) <- sample_disease_labels$sample
+sample_disease_labels <- sample_disease_labels[ordered_samples, , drop = FALSE]
+```
+
+Step 5: Reorder the correlation matrix
+
+```{r include=FALSE}
+correlation_matrix_ordered <- correlation_matrix_samples[ordered_samples, ordered_samples]
+```
+
+Step 6: Visualize the clustered correlation matrix with annotations
+
+```{r}
+pheatmap(correlation_matrix_ordered, 
+         annotation_col = sample_disease_labels[, "Disease_sub_class", drop = FALSE], 
+         annotation_row = sample_disease_labels[, "Disease_sub_class", drop = FALSE],  # Add colored squares for Disease_sub_class on the y-axis
+         show_rownames = TRUE,   # Show row names (samples)
+         show_colnames = TRUE,   # Show column names (samples)
+         fontsize_row = 6,       # Adjust row font size for readability
+         fontsize_col = 6,       # Adjust column font size for readability
+         #angle_col = 45,         # Rotate column names for better readability
+         cluster_cols = FALSE,  # Use the same clustering for rows and columns
+         cluster_rows = FALSE,  # Cluster rows to match columns
+         legend = TRUE,  # Display the legend
+         annotation_legend = TRUE,  # Show annotation legends
+         annotation_legend_side = "bottom") # Move the annotation legend to the bottom
+```
+
+```{r}
+heatmap_plot <- pheatmap(correlation_matrix_ordered, 
+                         annotation_col = sample_disease_labels[, "Disease_sub_class", drop = FALSE], 
+                         annotation_row = sample_disease_labels[, "Disease_sub_class", drop = FALSE],  # Add colored squares for Disease_sub_class on the y-axis
+                         show_rownames = TRUE,   # Show row names (samples)
+                         show_colnames = TRUE,   # Show column names (samples)
+                         fontsize_row = 6,       # Adjust row font size for readability
+                         fontsize_col = 6,       # Adjust column font size for readability
+                         cluster_cols = hc_samples,  # Use the same clustering for rows and columns
+                         cluster_rows = hc_samples,  # Cluster rows to match columns
+                         legend = FALSE,  # Do not display the legend in this plot
+                         annotation_legend = FALSE)  # Do not show annotation legends in this plot
+
+```
+
+Extract the legend
+
+```{r include=FALSE}
+#legend_plot <- heatmap_plot$gtable$grobs[[which(heatmap_plot$gtable$layout$name == "legend")]]
+
+# Manually plot the legend at the bottom
+#grid.newpage()
+#grid.draw(legend_plot)
+
+```
+
+# Statistical analysis to compare Disease subtypes
+
+Step 1: Filter data for the two specific subtypes: medulloblastoma and atrt
+
+```{r include=FALSE}
+medulloblastoma_df <- non_contaminant_bacteria_merged_df %>%
+  filter(Disease_sub_class == "Medulloblastoma", name != human) %>%
+  select(relative_abundance = abundance)
+```
+
+```{r include=FALSE}
+atrt_df <- non_contaminant_bacteria_merged_df %>%
+  filter(Disease_sub_class == "Atypical teratoid/rhabdoid tumor", name != human) %>%
+  select(relative_abundance = abundance)
+```
+
+Step 2: Summary statistics
+
+```{r include=FALSE}
+summary_medulloblastoma <- summary(medulloblastoma_df$relative_abundance)
+summary_atrt <- summary(atrt_df$relative_abundance)
+
+print("Summary statistics for Medulloblastoma:")
+print(summary_medulloblastoma)
+
+print("Summary statistics for ATRT:")
+print(summary_atrt)
+```
+
+Step 3: Visualize distributions
+
+```{r}
+boxplot_data <- rbind(
+  data.frame(subtype = "Medulloblastoma", relative_abundance = medulloblastoma_df$relative_abundance),
+  data.frame(subtype = "ATRT", relative_abundance = atrt_df$relative_abundance)
+)
+
+ggplot(boxplot_data, aes(x = subtype, y = relative_abundance, fill = subtype)) +
+  geom_boxplot() +
+  labs(title = "Boxplot of Relative Abundance for Disease Subtypes", y = "Relative Abundance") +
+  theme_minimal()
+```
+
+Step 4: Statistical testing using Mann-Whitney U test (Wilcoxon rank-sum test in R)
+
+```{r}
+wilcox_test <- wilcox.test(medulloblastoma_df$relative_abundance, atrt_df$relative_abundance)
+
+print(paste("Mann-Whitney U Test p-value:", wilcox_test$p.value))
+```
+
+# Statitical comparison between the different Disease sub classes using all the bacteria
+
+Step 1: Identify all unique disease subtypes
+
+```{r include=FALSE}
+subtypes <- unique(non_contaminant_bacteria_merged_df$Disease_sub_class)
+```
+
+Step 2: Create an empty list, a table and a matrix to store results
+
+```{r include=FALSE}
+results <- list()
+
+p_values_table <- data.frame(Subtype1 = character(), Subtype2 = character(), p_value = numeric(), stringsAsFactors = FALSE)
+
+p_values_matrix <- matrix(NA, nrow = length(subtypes), ncol = length(subtypes), dimnames = list(subtypes, subtypes))
+```
+
+Step 3: Loop through each pair of subtypes
+
+```{r include=FALSE}
+for (i in 1:(length(subtypes) - 1)) {
+  for (j in (i + 1):length(subtypes)) {
+    subtype1 <- subtypes[i]
+    subtype2 <- subtypes[j]
+    
+    # Filter data for the two specific subtypes
+    df1 <- non_contaminant_bacteria_merged_df %>%
+      filter(Disease_sub_class == subtype1) %>%
+      select(relative_abundance = abundance)
+    
+    df2 <- non_contaminant_bacteria_merged_df %>%
+      filter(Disease_sub_class == subtype2) %>%
+      select(relative_abundance = abundance)
+    
+    # Step 4: Perform Mann-Whitney U Test
+    wilcox_test <- wilcox.test(df1$relative_abundance, df2$relative_abundance)
+    
+    # Store results in the list
+    results[[paste(subtype1, "vs", subtype2)]] <- list(
+      "subtype1" = subtype1,
+      "subtype2" = subtype2,
+      "p_value" = wilcox_test$p.value
+    )
+    
+    # Step 5: Append the results to the p_values_table
+    p_values_table <- rbind(p_values_table, data.frame(Subtype1 = subtype1, Subtype2 = subtype2, p_value = wilcox_test$p.value))
+    
+    # Step 6: Store the p-value in the matrix
+    p_values_matrix[subtype1, subtype2] <- wilcox_test$p.value
+    p_values_matrix[subtype2, subtype1] <- wilcox_test$p.value # symmetric matrix
+  
+  }
+}
+```
+
+Step 5: Print results
+
+```{r}
+for (comparison in names(results)) {
+  cat("\nComparison:", comparison, "\n")
+  cat("P-value:", results[[comparison]]$p_value, "\n")
+}
+```
+
+Step 8: Save the p_values_table to a CSV file
+
+```{r}
+write.csv(p_values_table, "disease_subtype_p_values.csv", row.names = FALSE)
+```
+
+Step 9: Optionally, save the matrix to a CSV file
+
+```{r}
+write.csv(p_values_matrix, "disease_subtype_p_values_matrix.csv", row.names = TRUE)
+```
+
+# Statitical comparison between the different Disease sub classes using top 10 bacteria of each Disease sub class
+
+Step 1: Identify all unique disease subtypes using top 10 bacteria of each Disease sub class
+
+```{r include=FALSE}
+subtypes_top_10 <- unique(top_10_mean_abundance_by_disease_in_percentage$Disease_sub_class)
+```
+
+Step 2: Create an empty list, a table and a matrix to store results
+
+```{r include=FALSE}
+results <- list()
+
+p_values_table <- data.frame(Subtype1 = character(), Subtype2 = character(), p_value = numeric(), stringsAsFactors = FALSE)
+
+p_values_matrix <- matrix(NA, nrow = length(subtypes_top_10), ncol = length(subtypes_top_10), dimnames = list(subtypes_top_10, subtypes_top_10))
+```
+
+Step 3: Loop through each pair of subtypes
+
+```{r include=FALSE}
+for (i in 1:(length(subtypes_top_10) - 1)) {
+  for (j in (i + 1):length(subtypes_top_10)) {
+    subtype1 <- subtypes_top_10[i]
+    subtype2 <- subtypes_top_10[j]
+    
+    # Filter data for the two specific subtypes
+    df1 <- top_10_mean_abundance_by_disease_in_percentage %>%
+      filter(Disease_sub_class == subtype1) %>%
+      select(relative_abundance)
+    
+    df2 <- top_10_mean_abundance_by_disease_in_percentage %>%
+      filter(Disease_sub_class == subtype2) %>%
+      select(relative_abundance)
+    
+    # Step 4: Perform Mann-Whitney U Test
+    wilcox_test <- wilcox.test(df1$relative_abundance, df2$relative_abundance)
+    
+    # Store results in the list
+    results[[paste(subtype1, "vs", subtype2)]] <- list(
+      "subtype1" = subtype1,
+      "subtype2" = subtype2,
+      "p_value" = wilcox_test$p.value
+    )
+    
+     # Step 5: Append the results to the p_values_table
+    p_values_table <- rbind(p_values_table, data.frame(Subtype1 = subtype1, Subtype2 = subtype2, p_value = wilcox_test$p.value))
+    
+    # Step 6: Store the p-value in the matrix
+    p_values_matrix[subtype1, subtype2] <- wilcox_test$p.value
+    p_values_matrix[subtype2, subtype1] <- wilcox_test$p.value # symmetric matrix
+  
+  }
+}
+```
+
+Step 7: Print list results
+
+```{r}
+for (comparison in names(results)) {
+  cat("\nComparison:", comparison, "\n")
+  cat("P-value:", results[[comparison]]$p_value, "\n")
+}
+```
+
+Optional: If you want to filter the list for significant results only
+
+```{r}
+significant_results <- Filter(function(x) x$p_value < 0.05, results)
+cat("\nSignificant comparisons (p < 0.05):\n")
+for (comparison in names(significant_results)) {
+  cat("\nComparison:", comparison, "\n")
+  cat("P-value:", significant_results[[comparison]]$p_value, "\n")
+}
+```
+
+Step 8: Save the p_values_table to a CSV file
+
+```{r}
+write.csv(p_values_table, "disease_subtype_p_values_top10.csv", row.names = FALSE)
+```
+
+Step 9: Optionally, save the matrix to a CSV file
+
+```{r}
+write.csv(p_values_matrix, "disease_subtype_p_values_top10_matrix.csv", row.names = TRUE)
+```
+
+# Data validation with <https://doi.org/10.1080/21655979.2022.2049959> study
+
+List of genera to filter
+
+```{r}
+brain_tumor_genera_list <- c("Fusobacterium", "Akkermansia", "Escherichia", "Shigella", "Lachnospira", "Agathobacter", "Bifidobacterium")
+```
+
+Filter the data by the Song et al., 2018 study target names
+
+```{r include=FALSE}
+brain_tumor_genera_df <- long_data %>%
+  filter(name %in% brain_tumor_genera_list)
+```
+
+Calculate the mean relative abundance of these brain tumor genera
+
+```{r include=FALSE}
+mean_abundance_brain_tumor_genera_df <- brain_tumor_genera_df %>%
+  group_by(name) %>%
+  summarize(mean_relative_abundance = mean(abundance, na.rm = TRUE))
+```
+
+Plot the mean relative abundances of the Song et al., 2018 study bacteria species related to cancer of the 26 WGS samples by percentages
+
+```{r include=FALSE}
+# Convert the mean relative abundance to percentages
+mean_abundance_brain_tumor_genera_percenatges_df <- mean_abundance_brain_tumor_genera_df %>%
+  mutate(mean_relative_abundance = mean_relative_abundance * 100)
+```
+
+Create the horizontal bar plot
+
+```{r}
+ggplot(mean_abundance_brain_tumor_genera_percenatges_df, aes(x = reorder(name, mean_relative_abundance), y = mean_relative_abundance)) +
+  geom_bar(stat = "identity", fill = "black", width = 0.7) +
+  geom_text(aes(label = sprintf("%.3f%%", mean_relative_abundance)), 
+            hjust = -0.1, 
+            size = 6) +
+  labs(title = "Mean Relative Abundance potential bacteria biomarkers",
+       x = "Bacteria Genus",
+       y = "Mean Relative Abundance (%)") +
+  theme_minimal() +
+theme(axis.text.y = element_text(size = 20),           # Increase y-axis text size
+        axis.text.x = element_text(size = 20),           # Increase x-axis text size
+        axis.title.x = element_text(size = 22),          # Increase x-axis title size
+        axis.title.y = element_text(size = 22),          # Increase y-axis title size
+        plot.title = element_text(size = 22, face = "bold")) +  # Increase title size
+  coord_flip() +
+  ylim(0, max(mean_abundance_brain_tumor_genera_percenatges_df$mean_relative_abundance) * 1.1)
+```
+
+Save the plot
+
+```{r include=FALSE}
+ggsave(paste0("Potential_bacteria_genera_biomarkers.svg"), width = 14, height = 8)
+```

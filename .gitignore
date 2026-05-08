@@ -1,0 +1,15 @@
+# R workspace and history
+*.RData
+.Rhistory
+
+# Snakemake runtime artifacts
+.snakemake/
+
+# Analysis output files (data not included in this repo)
+*.csv
+*.txt
+*.png
+*.pdf
+
+# OS junk
+.DS_Store

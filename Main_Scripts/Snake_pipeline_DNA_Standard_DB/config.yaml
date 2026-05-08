@@ -1,0 +1,12 @@
+# List your sample IDs here.
+# Format: PMLBM######XXX_PMCRZ######XXX (pseudonymous IDs assigned by the data custodian)
+# Replace the placeholder values below with your own sample IDs.
+samples:
+  - SAMPLE_ID_001
+  - SAMPLE_ID_002
+  - SAMPLE_ID_003
+  # Add all sample IDs here
+
+# Samples whose CRAM files were deleted or unavailable (for bookkeeping only):
+# deleted_cram:
+#   - SAMPLE_ID_XXX

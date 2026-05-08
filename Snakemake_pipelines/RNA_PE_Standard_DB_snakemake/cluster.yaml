@@ -1,0 +1,59 @@
+# cluster.yaml
+
+# Default resources for all rules
+__default__:
+  time: "24:00:00"  # Default time limit for jobs
+  mem: "20G"       # Default memory limit for jobs
+  cores: 1          # Default number of CPU cores per task
+  nodes: 1          # Default number of nodes per task
+
+# Rule-specific resources
+convert_cram_to_bam:
+    time: "8:00:00"  # Adjust as needed
+    mem: "20G"       # Adjust as needed
+    cores: 1          # Adjust as needed
+    nodes: 1          # Adjust as needed
+
+map_unmapped_reads:
+    time: "1:00:00"  # Adjust as needed
+    mem: "10G"        # Adjust as needed
+    cores: 1          # Adjust as needed
+    nodes: 1          # Adjust as needed
+
+convert_sam_to_sorted_bam:
+    time: "2:00:00"  # Adjust as needed
+    mem: "10G"        # Adjust as needed
+    cores: 1          # Adjust as needed
+    nodes: 1          # Adjust as needed
+
+run_trimmomatic:
+    time: "1:00:00"  # Adjust as needed
+    mem: "10G"        # Adjust as needed
+    cores: 1          # Adjust as needed
+    nodes: 1          # Adjust as needed
+
+run_fastqc_quality_filter:
+    time: "1:00:00"   # Adjust as needed
+    mem: "10G"        # Adjust as needed
+    cores: 1          # Adjust as needed
+    nodes: 1          # Adjust as needed
+
+run_fastqc:
+    time: "1:00:00"   # Adjust as needed
+    mem: "10G"        # Adjust as needed
+    cores: 1          # Adjust as needed
+    nodes: 1          # Adjust as needed
+
+run_kraken2:
+    time: "4:00:00"  # Adjust as needed
+    mem: "200G"        # Adjust as needed
+    tmp: "100G"
+    cores: 8          # Adjust as needed
+    nodes: 8          # Adjust as needed
+
+run_bracken:
+    time: "2:00:00"   # Adjust as needed
+    mem: "10G"        # Adjust as needed
+    cores: 1          # Adjust as needed
+    nodes: 1          # Adjust as needed
+

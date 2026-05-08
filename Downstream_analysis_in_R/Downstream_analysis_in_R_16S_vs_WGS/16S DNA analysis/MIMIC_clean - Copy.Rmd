@@ -1,0 +1,918 @@
+---
+title: "MIMIC_clean"
+author: "Felipe Perez Martinez"
+date: 'January 13, 2025'
+site: bookdown::bookdown_site
+documentclass: book
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    number_sections: true
+---
+
+Analyse MIMIC 16S samples using R
+
+Author: Felipe Perez Martinez
+
+Date: January 13, 2025
+
+
+Description:
+
+
+#Install packages 
+######################################################
+```{r eval=FALSE, include=FALSE}
+# List of required packages with their sources
+packages <- list(
+  CRAN = c(
+    "Matrix", "phyloseq", "coxme", "tidyverse", "castor", "readr", "ggpubr", 
+    "utils", "ggplot2", "patchwork", "plotrix", "ComplexUpset", "vegan", "stats", 
+    "rstatix", "data.table", "FSA", "tibble", "lme4", "survival", "kableExtra", 
+    "igraph", "qgraph", "cowplot"
+  ),
+  Bioconductor = c(
+    "mia", "miaViz", "TreeSummarizedExperiment", "ANCOMBC", "scater", "DESeq2", 
+    "ggtree"
+  ),
+  GitHub = list(
+    "microbiome" = "microbiome/microbiome", 
+    "lefser" = "ying14/lefser", 
+    "MicrobiomeStat" = "MicrobiomeStat/MicrobiomeStat", 
+    "Maaslin2" = "biobakery/maaslin2", 
+    "ALDEx2" = "ggloor/ALDEx_bioc",
+    "maaslin3" = "biobakery/maaslin3",
+    "LDM" = "zhaoc1/LDM", 
+    "sechm" = "UCLouvain-CBIO/sechm",
+    "zCompositions" = "cran/zCompositions", 
+    "NetworkComparisonTest" = "cran/NetworkComparisonTest"
+  )
+)
+
+# Function to install packages from CRAN
+install_from_cran <- function(pkg_list) {
+  missing_pkgs <- pkg_list[!(pkg_list %in% installed.packages()[, "Package"])]
+  if (length(missing_pkgs) > 0) {
+    install.packages(missing_pkgs)
+  }
+}
+
+# Function to install packages from Bioconductor
+install_from_bioc <- function(pkg_list) {
+  if (!requireNamespace("BiocManager", quietly = TRUE)) {
+    install.packages("BiocManager")
+  }
+  missing_pkgs <- pkg_list[!(pkg_list %in% installed.packages()[, "Package"])]
+  if (length(missing_pkgs) > 0) {
+    BiocManager::install(missing_pkgs)
+  }
+}
+
+# Function to install packages from GitHub
+install_from_github <- function(pkg_list) {
+  if (!requireNamespace("devtools", quietly = TRUE)) {
+    install.packages("devtools")
+  }
+  for (pkg in names(pkg_list)) {
+    if (!requireNamespace(pkg, quietly = TRUE)) {
+      devtools::install_github(pkg_list[[pkg]])
+    }
+  }
+}
+
+# Install missing packages
+install_from_cran(packages$CRAN)
+install_from_bioc(packages$Bioconductor)
+install_from_github(packages$GitHub)
+
+# Load all packages
+all_packages <- c(packages$CRAN, packages$Bioconductor, names(packages$GitHub))
+lapply(all_packages, library, character.only = TRUE)
+
+```
+
+```{r eval=FALSE, include=FALSE}
+
+####              All libraries             ####
+#library(lefser)
+library(Matrix)
+#library(microbiome)
+#library(phyloseq)
+library(coxme)
+library(mia)                                                                     
+library(miaViz)
+library(tidyverse)                                                               
+library(castor)
+library(readr)
+library(ggpubr)
+library(utils)
+library(ggplot2)                                                               
+library(patchwork)
+library(plotrix)
+library(ComplexUpset)
+library(vegan)
+library(stats)
+library(rstatix)
+library(data.table)
+#library(Maaslin2)
+library(MicrobiomeStat)
+library(ALDEx2)
+library(LDM)
+library(sequoia)
+library(circlize)
+library(TreeSummarizedExperiment)
+
+library(ANCOMBC)
+library(survival)
+library(MiRKAT)
+library(ggpubr)
+library(ape) 
+library(FSA)
+library(tibble)
+library(lme4)
+library(survminer)
+library(DESeq2)
+library(kableExtra)
+#library(sechm)
+library(scater)
+library(ggtree)
+library(cowplot)
+#library(maaslin3)
+library(zCompositions)
+#library(WGCNA)
+library(igraph)
+library(NetworkComparisonTest)
+library(qgraph)
+library(igraph)
+```
+
+
+
+# Loading test data (MIMIC run 20240923)
+######################################
+
+```{r}
+colData_MIMIC <- read_delim("MIMIC_metadata_clean.txt", "\t",escape_double = FALSE, trim_ws = TRUE) %>%                 # Read in file containing sample metadata
+  column_to_rownames(var = "SampleID") %>%                                                                          # Converts the 'ID' column to rownames
+  data.frame()                                                                                                # Converts it to a data frame (required for mia)
+
+rowData_MIMIC_raw <- read_delim("MIMIC_taxonomy.txt", "\t",escape_double = FALSE, trim_ws = TRUE) %>%       # Read in file containing Taxonomy data
+  column_to_rownames(var = "FeatureID") %>%
+  data.frame() 
+
+colnames(rowData_MIMIC_raw)[1] <- 'Kingdom'                                                                  # Changes 'Domain' to 'Kindom' in taxonomy table (rowData)
+
+rowData_MIMIC_raw$Phylum[!(str_detect(rowData_MIMIC_raw$Phylum,'^p__.+'))] <- NA                            # This replaces values of features that are not specified to a taxonomic level in that column to NA, in addition all 'uncultured' values are changed to NA
+rowData_MIMIC_raw$Class[!(str_detect(rowData_MIMIC_raw$Class,'^c__.+'))] <- NA
+rowData_MIMIC_raw$Order[!(str_detect(rowData_MIMIC_raw$Order,'^o__.+')) | str_detect(rowData_MIMIC_raw$Order,'o__uncultured')] <- NA
+rowData_MIMIC_raw$Family[!(str_detect(rowData_MIMIC_raw$Family,'^f__.+')) | str_detect(rowData_MIMIC_raw$Family,'f__uncultured')] <- NA
+rowData_MIMIC_raw$Genus[!(str_detect(rowData_MIMIC_raw$Genus,'^g__.+')) | str_detect(rowData_MIMIC_raw$Genus,'g__uncultured')] <- NA
+rowData_MIMIC_raw$Species[!(str_detect(rowData_MIMIC_raw$Species,'^s__.+')) | str_detect(rowData_MIMIC_raw$Species,'s__uncultured')] <- NA
+
+rowData_MIMIC <- apply(rowData_MIMIC_raw,2,function(x) str_remove_all(x,'^.__'))
+rownames(rowData_MIMIC) <- rownames(rowData_MIMIC_raw)
+
+assay_MIMIC <- read_delim("MIMIC_OTU_L8.txt", "\t", escape_double = FALSE, trim_ws = TRUE) %>%           # Read in file abundances and convert to matrix
+  filter(OTUID %in% rownames(rowData_MIMIC)) %>%                                                             # Filter the FeatureIDs using the FeatureIDs present in the taxonomy table (rowData)
+  arrange(match(OTUID,rownames(rowData_MIMIC))) %>%                                                          # Order the dataframe in the same way as the taxonomy table
+  column_to_rownames('OTUID') %>%                                                                             # Use the FeatureIDs in the OTUID column as rownames
+  dplyr::select(rownames(colData_MIMIC)) %>%                                                                        # Filter the SampleIDs using the SampleIDs present in the metadata table (colData)
+  as.matrix()                                                                                                 # COnvert to matrix for TSE object
+
+
+TSE_MIMIC_unfiltered <- TreeSummarizedExperiment(assays = assay_MIMIC,                                      # Create TreeSummarizedExperiment object
+                                                 rowData = rowData_MIMIC,
+                                                 colData = colData_MIMIC)#,
+#rowTree = tree_MIMIC$subtree)
+
+assayNames(TSE_MIMIC_unfiltered) <-'counts'                                                                  # Change the assay name to 'counts' otherwise some of the mia functions are not going to find the assay
+
+TSE_MIMIC_bacteria <- TSE_MIMIC_unfiltered[rowData(TSE_MIMIC_unfiltered)$Kingdom == 'Bacteria',]           # Remove all non-bacteria taxa (except UNCLASSIFIED)
+
+TSE_MIMIC <- TSE_MIMIC_bacteria[apply(assay(TSE_MIMIC_bacteria),1, 
+                                      function (x) {sum(x > 0) > 1}),]                                 # Remove singleton features
+
+
+#### Subset samples ####
+
+subset_N_001 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-001']
+subset_N_003 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-003']
+subset_N_004 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-004']
+subset_N_005 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-005']
+subset_N_006 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-006']
+subset_N_007 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-007']
+subset_N_008 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-008']
+subset_N_009 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-009']
+subset_N_010 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-010']
+subset_N_011 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-011']
+subset_N_013 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-013']
+subset_N_014 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-014']
+subset_N_016 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-016']
+subset_N_017 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-017']
+subset_N_018 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-018']
+subset_N_019 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-019']
+subset_N_020 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-020']
+subset_N_021 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-021']
+subset_N_022 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-022']
+subset_N_023 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-023']
+subset_N_025 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-025']
+subset_N_026 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-026']
+subset_N_027 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-027']
+subset_N_028 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-028']
+subset_N_029 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-029']
+subset_N_030 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-030']
+subset_N_032 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-032']
+subset_N_033 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-033']
+subset_N_034 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-034']
+subset_N_036 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-036']
+subset_N_037 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-037']
+subset_N_038 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-038']
+subset_N_039 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-039']
+subset_N_041 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-041']
+subset_N_042 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-042']
+subset_N_043 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-043']
+subset_N_044 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-044']
+subset_N_045 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-045']
+subset_N_046 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-046']
+subset_N_047 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-047']
+subset_N_048 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-048']
+subset_N_049 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-049']
+subset_N_050 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-050']
+subset_N_053 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-053']
+subset_N_054 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-054']
+subset_N_056 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-056']
+subset_N_057 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-057']
+subset_N_058 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-058']
+subset_N_059 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-059']
+subset_N_061 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-061']
+subset_N_063 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-063']
+
+subset_control <- TSE_MIMIC[, TSE_MIMIC$Participant %in% 'control']
+subset_patient <- TSE_MIMIC[, TSE_MIMIC$Participant %in% 'patient']
+
+
+######## Exclude double cases
+TSE_MIMIC <- TSE_MIMIC[, colData(TSE_MIMIC)$sample_name != "N-022.004"]
+
+```
+
+
+# Downstream analyses
+###############################################################
+
+
+```{r}
+tse<- TSE_MIMIC
+
+# Estimate (observed) richness
+tse <- addAlpha(
+  tse, assay.type = "counts", index = c("observed", "shannon"), name = c("observed", "shannon"),
+  detection = 10)
+
+# Check some of the first values in colData
+tse$observed |> head()
+
+# Reorder the timepoint levels
+colData(tse)$timepoint <- factor(colData(tse)$timepoint,
+                                 levels = c("Baseline", "D14", "M3", "M6", "M12/EOM", "Relapse"))
+
+# Plot with reordered timepoints
+plotColData(
+  tse,
+  "shannon",
+  "timepoint",
+  colour_by = "timepoint"
+) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  labs(x = "timepoint", y = expression(Richness[Observed]))
+
+
+
+pairwise.wilcox.test(
+  tse[["shannon"]], tse[["timepoint"]], p.adjust.method = "fdr")
+
+```
+
+
+
+# Bracken output analyses 
+###############################################################
+
+```{r}
+# Read Bracken combined file (Species level)
+bracken_df_species <- read.table("C:/Users/fperezma/OneDrive - Prinses Maxima Centrum/Desktop/combined_bracken_output_analysis/DNA_Species_braken_analysis_StandardDB/DNA_StandardDB_Species_combined_bracken_report.txt", 
+                         header = TRUE, 
+                         sep = "\t",
+                         fill = TRUE)
+
+# Read Bracken combined file (Genus level)
+bracken_df_genus <- read.table("C:/Users/fperezma/OneDrive - Prinses Maxima Centrum/Desktop/combined_bracken_output_analysis/DNA_Genus_braken_analysis_StandardDB/DNA_StandardDB_Genus_combined_bracken_report.txt", 
+                         header = TRUE, 
+                         sep = "\t",
+                         fill = TRUE)
+
+# Change this variable for your braken file (at the species or genus level)
+bracken_df <- bracken_df_genus
+
+#Convert numeric columns to numbers
+numeric_cols <- grep("_num$|_frac$", names(bracken_df))
+bracken_df[numeric_cols] <- lapply(bracken_df[numeric_cols], as.numeric)
+
+# Identify columns that end in '_num' and keep 'name'
+num_cols <- grep("_num$", colnames(bracken_df), value = TRUE)
+
+# Add 'taxonomy_id' to the list of columns to keep
+cols_to_keep <- c("name", num_cols) 
+
+# Subset the dataframe to only keep the 'name' and the '_num' columns
+bracken_df_filtered <- bracken_df[, cols_to_keep]
+
+# Clean the column names by removing everything after the sample ID
+colnames(bracken_df_filtered) <- sub("_.*", "", colnames(bracken_df_filtered))
+
+
+```
+
+
+# Alpha diversity 
+#########################################################################
+```{r eval=FALSE, include=FALSE}
+# Load vegan package for diversity calculations
+library(vegan)
+
+# Subset the dataframe to only keep the 'name' and the '_num' columns
+bracken_df_filtered_without_name_column <- bracken_df[, num_cols]
+
+# Clean the column names by removing everything after the sample ID
+colnames(bracken_df_filtered_without_name_column) <- sub("_.*", "", colnames(bracken_df_filtered_without_name_column))
+
+# Calculate alpha diversity (Observed richness and Shannon diversity)
+bracken_alpha <- data.frame(
+  SampleID = colnames(bracken_df_filtered_without_name_column),
+  observed = apply(bracken_df_filtered_without_name_column > 0, 2, sum),   # Observed richness (non-zero taxa counts)
+  shannon = apply(bracken_df_filtered_without_name_column, 2, function(x) diversity(x, index = "shannon")) # Shannon diversity
+)
+```
+
+# MIMIC data analyses
+###############################################################
+
+```{r}
+library(readxl)
+library(dplyr)
+
+# Read the Excel file
+MIMIC_df <- read_excel("C:/Users/fperezma/OneDrive - Prinses Maxima Centrum/Desktop/samples_diagnosis/20240602_MIMICdata.xlsx")
+
+#Define the list of IDs to filter by (26 in this case)
+WGS_ids_to_match <- c(
+  "PMLBM000DYJ", "PMLBM000DZY", "PMLBM000EES", "PMLBM000EUL", 
+  "PMLBM000EZQ", "PMLBM000FEN", "PMLBM000FEJ", "PMLBM000FOH", 
+  "PMLBM000FNM", "PMLBM000FRR", "PMLBM000GHX", "PMLBM000GLD", "PMLBM000GKY", 
+  "PMLBM000DXU", "PMLBM000ESR", "PMLBM000FGN", "PMLBM000FGD", 
+  "PMLBM000HUT", "PMLBM000IGP", "PMLBM000IHT", "PMLBM000FXH", "PMLBM000GEK", 
+  "PMLBM000ERF", "PMLBM000GYQ", "PMLBM000HPQ", "PMLBM000KZJ"
+)
+
+
+#Filter the data based on the 'WGS' column to match the specified IDs
+MIMIC_df_26 <- filter(MIMIC_df, WGS %in% WGS_ids_to_match)
+
+# Filter the data frame colData_MIMIC to only contain baseline values
+colData_MIMIC_baseline <- colData_MIMIC %>% filter(timepoint == "Baseline")
+
+# Add row names of "colData_MIMIC_baseline" df as a new column
+colData_MIMIC_baseline$assay_ids <- rownames(colData_MIMIC_baseline)
+
+# Merge the data frames (22 WGS samples had a assay ID on Baseline time point)
+merged_26_baseline_df <- MIMIC_df_26 %>%
+  left_join(colData_MIMIC_baseline, by = c("MIMIC_ID" = "study_number"))
+
+
+
+
+# Extract the 'assay_ids' and 'WGS' values
+assay_ids <- merged_26_baseline_df$assay_ids
+wgs_values <- merged_26_baseline_df$WGS
+
+# Get the current column names of assay_MIMIC
+current_colnames <- colnames(assay_MIMIC)
+
+# Match the assay_ids to the current column names
+matching_indices <- match(current_colnames, assay_ids)
+
+# Create a new data frame based on assay_MIMIC
+assay_MIMIC_updated <- assay_MIMIC  # Copy the original data frame
+
+# Update column names in assay_MIMIC_updated based on WGS values for matching indices
+colnames(assay_MIMIC_updated)[!is.na(matching_indices)] <- wgs_values[matching_indices[!is.na(matching_indices)]]
+
+# Keep only the columns where the column name was updated (i.e., columns that had a match)
+updated_columns <- !is.na(matching_indices)
+assay_MIMIC_updated <- assay_MIMIC_updated[, updated_columns]
+
+
+
+
+# Create a new df called assay_MIMIC_updated_genus with the same data as 
+# assay_MIMIC_updated but changing the rownames for the values in the Genus 
+# column of rowData_MIMIC df, which shares the same rownames as assay_MIMIC_updated
+
+# Copy the assay_MIMIC_updated df into assay_MIMIC_updated_genus
+assay_MIMIC_updated_genus <- as.data.frame(assay_MIMIC_updated)
+# Copy the rowData_MIMIC df into rowData_MIMIC_df
+rowData_MIMIC_df <- as.data.frame(rowData_MIMIC)
+
+# Step 1: Convert row names to new columns in both data frames
+assay_MIMIC_updated_genus$assay_taxonomy_ids <- as.character(rownames(assay_MIMIC_updated_genus))
+rowData_MIMIC_df$assay_taxonomy_ids <- as.character(rownames(rowData_MIMIC))
+
+# Step 2: Merge the two data frames based on the new columns
+assay_MIMIC_updated_genus_merged_df <- merge(assay_MIMIC_updated_genus, rowData_MIMIC_df, 
+                   by.x = "assay_taxonomy_ids", by.y = "assay_taxonomy_ids", 
+                   all.x = TRUE)
+
+# Create a subset df with all the genus and their counts (NAs are excluded)
+# Step 1: Select columns that start with 'PML' and the 'Genus' column
+pml_columns <- grep("^PML", colnames(assay_MIMIC_updated_genus_merged_df), value = TRUE)
+subset_16S_df <- assay_MIMIC_updated_genus_merged_df[, c(pml_columns, "Genus")]
+
+# Step 2: Count the number of NA values in the 'Genus' column
+na_count <- sum(is.na(subset_16S_df$Genus))
+cat("Number of NA values in the 'Genus' column:", na_count, "\n")
+
+# Step 3: Remove rows with NA in the 'Genus' column
+subset_16S_df <- subset_16S_df[!is.na(subset_16S_df$Genus), ]
+
+# Step 4: Sum the numeric columns for rows with the same Genus (while handling NAs)
+subset_16S_df <- subset_16S_df %>%
+  group_by(Genus) %>%
+  summarise(across(everything(), ~sum(.x, na.rm = TRUE)))
+
+# Step 5: Convert back to a data frame after grouping
+subset_16S_df <- as.data.frame(subset_16S_df)
+
+
+```
+
+
+# Dataframes processing 
+######################################################
+
+```{r}
+# 16S df with 22 samples (subset_16S_df) and Bracken df with 26 samples (bracken_df_filtered)
+# Both with the genus names on the first column but different number of genera.
+
+# Step 1: Harmonize Column Names
+# Change the column name of the bracken_df_filtered to "Genus"
+colnames(bracken_df_filtered)[1] <- "Genus"
+
+# Identify the common columns (excluding the first columns 'Genus' and 'name')
+common_columns <- intersect(colnames(subset_16S_df)[-1], colnames(bracken_df_filtered)[-1])
+
+# Subset both dataframes to keep only the common columns
+subset_16S_df_common_cols <- subset_16S_df[, c("Genus", common_columns)]
+bracken_df_common_cols <- bracken_df_filtered[, c("Genus", common_columns)]
+
+
+# Step 2: Harmonize Row Names
+# Identify common genera
+common_genera <- intersect(subset_16S_df_common_cols$Genus, bracken_df_common_cols$Genus)
+
+# Filter rows based on common genera
+subset_16S_df_common_genera <- subset_16S_df_common_cols[subset_16S_df_common_cols$Genus %in% common_genera, ]
+bracken_df_common_genera <- bracken_df_common_cols[bracken_df_common_cols$Genus %in% common_genera, ]
+
+```
+
+
+# Pairwise comparison of samples between 16S and WGS counts (after normalising the counts)
+
+## Step 1: Normalize Within Each Condition
+```{r}
+# Function to normalize within condition using Total Sum Scaling
+normalize_within_condition <- function(df) {
+  df %>%
+    mutate(across(-Genus, ~ . / sum(.), .names = "norm_{.col}"))
+}
+
+# Normalize each dataset
+subset_16S_norm <- normalize_within_condition(subset_16S_df_common_genera)
+bracken_norm <- normalize_within_condition(bracken_df_common_genera)
+
+```
+
+## Step 2: Normalize Between Conditions
+Calculate the scaling factor between conditions based on their total counts.
+
+```{r}
+# Calculate total normalized counts for each condition
+total_counts_16S_norm <- subset_16S_norm %>%
+  select(starts_with("norm")) %>%
+  summarise(across(everything(), sum)) %>%
+  sum()
+
+total_counts_WGS_norm <- bracken_norm %>%
+  select(starts_with("norm")) %>%
+  summarise(across(everything(), sum)) %>%
+  sum()
+
+# Calculate the scaling factor
+scaling_factor <- total_counts_WGS_norm / total_counts_16S_norm
+
+
+# Adjust one condition (e.g., 16S) to align with the other
+subset_16S_norm <- subset_16S_norm %>%
+  mutate(across(starts_with("norm"), ~ . * scaling_factor))
+
+```
+
+
+##Step 3: Combine Data and Calculate Differences
+Now that both conditions are normalized, calculate the differences.
+```{r}
+# Filter to keep only 'Genus' and columns starting with 'norm'
+subset_16S_norm <- subset_16S_norm %>%
+  select(Genus, starts_with("norm_"))
+
+bracken_norm <- bracken_norm %>%
+  select(Genus, starts_with("norm_"))
+
+# Rename columns for clarity (remove 'norm_' prefix)
+colnames(subset_16S_norm)[-1] <- gsub("^norm_", "", colnames(subset_16S_norm)[-1])
+colnames(bracken_norm)[-1] <- gsub("^norm_", "", colnames(bracken_norm)[-1])
+
+# Merge datasets by Genus
+merged_data <- inner_join(subset_16S_norm, bracken_norm, by = "Genus", suffix = c("_16S", "_WGS"))
+
+# Calculate differences
+differences <- merged_data %>%
+  mutate(across(ends_with("_16S"), 
+                ~ . - get(gsub("_16S$", "_WGS", cur_column())), 
+                .names = "diff_{.col}"))
+
+# Inspect the result
+head(differences)
+
+```
+
+## Visualization and Statistical Analysis(using 16S as reference, so if a value is negative, it's because it's larger in the WGS)
+### ggplot
+```{r}
+# Prepare data for visualization
+library(ggplot2)
+library(tidyr)
+
+differences_long <- differences %>%
+  pivot_longer(cols = starts_with("diff"), names_to = "Sample", values_to = "Difference")
+
+# Plot differences
+ggplot(differences_long, aes(x = Sample, y = Difference)) +
+  geom_boxplot() +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1)) +
+  labs(title = "Normalized Differences in Read Counts between 16S and WGS samples", x = "Sample", y = "Difference")
+
+```
+
+### Heatmap
+Step 1: Extract Columns Starting with "diff"
+```{r}
+# Extract 'Genus' and columns starting with "diff"
+heatmap_data <- differences %>%
+  select(Genus, starts_with("diff")) %>%
+  pivot_longer(
+    cols = starts_with("diff"),
+    names_to = "Sample",
+    values_to = "Difference"
+  )
+
+# Clean up sample names (optional, if needed)
+heatmap_data <- heatmap_data %>%
+  mutate(Sample = gsub("^diff_", "", Sample))
+
+```
+
+
+Step 2: Plot the Heatmap
+```{r}
+# Create the heatmap
+heatmap_plot <- ggplot(heatmap_data, aes(x = Sample, y = Genus, fill = Difference)) +
+  geom_tile(color = "white") +
+  scale_fill_gradient2(
+    low = "blue",
+    high = "red",
+    mid = "white",
+    midpoint = 0,
+    limits = c(min(heatmap_data$Difference), max(heatmap_data$Difference)),
+    name = "Difference"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1, vjust = 1),  # Tilt x-axis text
+    axis.text.y = element_text(size = 8, hjust = 1),              # Adjust y-axis text size
+    plot.background = element_rect(fill = "white", color = NA),   # Make entire plot background white
+    panel.background = element_rect(fill = "white", color = NA),  # Make panel background white
+    panel.grid = element_blank()                                  # Remove gridlines
+  ) +
+  labs(
+    title = "Heatmap of 16S and WGS normalised counts comparison",
+    x = "Sample",
+    y = "Genus"
+  )
+
+# Save the heatmap with adjusted height and white background
+ggsave(
+  filename = "heatmap_16S_and_WGS_normalised_counts_comparison_22_samples.png",  # Specify file name and format
+  plot = heatmap_plot,                      # Plot variable
+  width = 12,                               # Set width in inches
+  height = 20,                              # Increase height for more y-axis space
+  dpi = 300,                                # Set resolution (for high-quality output)
+  bg = "white"                              # Set entire image background to white
+)
+
+
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# Dataframes normalization (contains only genera and samples with non-zero values, ready for downstream analysis)
+######################################################################
+
+```{r}
+# Normalize subset_16S_df
+normalized_16S <- subset_16S_df_common_genera
+normalized_16S[, -1] <- sweep(normalized_16S[, -1], 2,colSums(normalized_16S[, -1]), FUN = "/")
+
+# Remove all-zero rows
+normalized_16S <- normalized_16S[rowSums(normalized_16S[, -1]) > 0, ]
+
+# Remove all-zero columns (excluding 'Genus' column)
+normalized_16S <- normalized_16S[, c(1, which(colSums(normalized_16S[, -1]) > 0) + 1)]
+
+
+# Normalize bracken_df_filtered
+normalized_bracken <- bracken_df_common_genera
+normalized_bracken[, -1] <- sweep(normalized_bracken[, -1], 2, colSums(normalized_bracken[, -1]), FUN = "/")
+
+# Remove all-zero rows
+normalized_bracken <- normalized_bracken[rowSums(normalized_bracken[, -1]) > 0, ]
+
+# Remove all-zero columns (excluding 'Genus' column)
+normalized_bracken <- normalized_bracken[, c(1, which(colSums(normalized_bracken[, -1]) > 0) + 1)]
+```
+
+
+
+ 
+# Normalized dataframes visualisaton 
+############################################
+
+
+## HEATMAP
+```{r}
+library(pheatmap)
+
+# Generate heatmap for 16S
+pheatmap(as.matrix(normalized_16S[, -1]), 
+         cluster_rows = TRUE, 
+         cluster_cols = TRUE, 
+         main = "16S Heatmap", 
+         scale = "row", 
+         show_rownames = FALSE)
+
+# Generate heatmap for WGS Bracken
+pheatmap(as.matrix(normalized_bracken[, -1]), 
+         cluster_rows = TRUE, 
+         cluster_cols = TRUE, 
+         main = "WGS Bracken Heatmap", 
+         scale = "row", 
+         show_rownames = FALSE)
+
+```
+
+
+## BAR PLOT
+```{r}
+library(ggplot2)
+library(reshape2)
+
+# Prepare data for bar plot (16S)
+long_16S <- melt(normalized_16S, id.vars = "Genus", variable.name = "Sample", value.name = "RelativeAbundance")
+
+# Bar plot for 16S
+ggplot(long_16S, aes(x = Sample, y = RelativeAbundance, fill = Genus)) +
+  geom_bar(stat = "identity") +
+  theme_minimal() +
+  labs(title = "16S Genera Relative Abundance", y = "Relative Abundance", x = "Sample") +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1),
+        legend.title = element_text(size = 1),      # Reduce legend title size
+        legend.text = element_text(size = 1),       # Reduce legend text size
+        legend.key.size = unit(0.1, "cm"),          # Reduce legend key size
+        legend.margin = margin(0, 0, 0, 0, "cm")    # Minimize legend margin
+  )
+
+
+# Prepare data for bar plot (WGS)
+long_bracken <- melt(normalized_bracken, id.vars = "Genus", variable.name = "Sample", value.name = "RelativeAbundance")
+
+# Bar plot for WGS
+ggplot(long_bracken, aes(x = Sample, y = RelativeAbundance, fill = Genus)) +
+  geom_bar(stat = "identity") +
+  theme_minimal() +
+  labs(title = "WGS Genera Relative Abundance", y = "Relative Abundance", x = "Sample") +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1),
+        legend.title = element_text(size = 1),      # Reduce legend title size
+        legend.text = element_text(size = 1),       # Reduce legend text size
+        legend.key.size = unit(0.1, "cm"),          # Reduce legend key size
+        legend.margin = margin(0, 0, 0, 0, "cm")    # Minimize legend margin
+  )
+```
+
+
+
+## PCA
+```{r}
+# PCA for 16S
+pca_16S <- prcomp(t(normalized_16S[, -1]), scale. = TRUE)
+plot(pca_16S$x, col = rainbow(ncol(normalized_16S)), pch = 19, 
+     xlab = "PC1", ylab = "PC2", main = "PCA of 16S")
+
+# PCA for WGS Bracken
+pca_bracken <- prcomp(t(normalized_bracken[, -1]), scale. = TRUE)
+plot(pca_bracken$x, col = rainbow(ncol(normalized_bracken)), pch = 19, 
+     xlab = "PC1", ylab = "PC2", main = "PCA of WGS Bracken")
+
+```
+
+
+
+# Aldex2 dataframes visualization 
+######################################################
+```{r}
+
+# Perform ALDEx2 analysis (condition 1 is 16S and, condition 2, WGS)
+# Install ALDEx2 if not already installed
+if (!requireNamespace("ALDEx2", quietly = TRUE)) {
+  install.packages("BiocManager")
+  BiocManager::install("ALDEx2")
+}
+
+# Load ALDEx2
+library(ALDEx2)
+
+# Prepare the data
+# Copy df
+aldex_16S <- subset_16S_df_common_genera
+aldex_WGS <- bracken_df_common_genera
+
+
+# Modify column names of both data frames to make them unique
+colnames(aldex_16S)[-1] <- paste0("16S_", colnames(aldex_16S)[-1])  # Prefix with "16S_"
+colnames(aldex_WGS)[-1] <- paste0("WGS_", colnames(aldex_WGS)[-1])    # Prefix with "WGS_"
+
+# Now combine the dataframes using cbind (ignore 'Genus' column for binding)
+combined_counts <- cbind(aldex_16S[, -1], aldex_WGS[, -1])
+
+# Set row names as the 'Genus' column to preserve genus information
+row.names(combined_counts) <- aldex_16S$Genus
+
+# Create conditions vector based on column prefixes
+conditions <- ifelse(grepl("^16S_", colnames(combined_counts)), "16S", 
+                     ifelse(grepl("^WGS_", colnames(combined_counts)), "WGS", NA))
+
+# Print the resulting metadata vector
+print(conditions)
+
+# Now you have combined_counts (with unique column names) and conditions (metadata)
+
+# Run ALDEx2 analysis on the combined data
+aldex_clr <- aldex.clr(combined_counts, conds = conditions, mc.samples = 128)
+
+# Perform differential abundance testing
+aldex_result <- aldex.ttest(aldex_clr, paired.test = FALSE)
+
+# Effect size calculation
+aldex_effect <- aldex.effect(aldex_clr)
+
+# Merge results
+aldex_full_result <- data.frame(aldex_result, aldex_effect)
+
+# Save results to a CSV file
+write.csv(aldex_full_result, "aldex2_results_16S_vs_WGS_genus.csv", row.names = TRUE)
+
+
+
+# Visualize significant taxa
+# Filter taxa with significant differences (e.g., Benjamini-Hochberg corrected p-value < 0.05)
+significant_taxa <- aldex_full_result[aldex_full_result$wi.eBH < 0.05, ]
+
+# Print the significant taxa
+print(significant_taxa)
+```
+
+
+## Volcano plot for visualization 
+########################################################################
+```{r}
+library(ggplot2)
+library(ggrepel)  # For better label placement
+
+# Define significant genes (already done in your code)
+aldex_full_result$Significant <- aldex_full_result$wi.eBH < 0.05
+
+# Create volcano plot with labels
+ggplot(aldex_full_result, aes(x = diff.btw, y = -log10(wi.eBH), color = Significant)) +
+  geom_point(alpha = 0.7) +
+  geom_text_repel(
+    aes(label = ifelse(Significant, as.character(rownames(aldex_full_result)), '')),
+    size = 3, box.padding = 0.5, point.padding = 0.5, max.overlaps = 20
+  ) +
+  theme_minimal() +
+  labs(
+    title = "Volcano Plot of ALDEx2 Results",
+    x = "Difference Between Groups",
+    y = "-log10(BH Adjusted p-value)"
+  ) +
+  scale_color_manual(values = c("gray", "red")) +
+  theme(legend.position = "none")
+
+# Save the volcano plot as a PNG file
+ggsave("volcano_plot_16S_vs_WGS_genus.png", width = 8, height = 6)
+```
+
+
+## Heatmap of significant taxa
+######################################
+```{r}
+
+```
+
+
+
+
+
+

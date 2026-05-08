@@ -1,0 +1,1148 @@
+---
+title: "MIMIC_clean"
+author: "Felipe Perez Martinez"
+date: 'January 13, 2025'
+site: bookdown::bookdown_site
+documentclass: book
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    number_sections: true
+---
+
+Analyse MIMIC 16S samples using R
+
+Author: Felipe Perez Martinez
+
+Date: January 13, 2025
+
+
+Description:
+
+
+#Install packages 
+######################################################
+```{r eval=FALSE, include=FALSE}
+# List of required packages with their sources
+packages <- list(
+  CRAN = c(
+    "Matrix", "phyloseq", "coxme", "tidyverse", "castor", "readr", "ggpubr", 
+    "utils", "ggplot2", "patchwork", "plotrix", "ComplexUpset", "vegan", "stats", 
+    "rstatix", "data.table", "FSA", "tibble", "lme4", "survival", "kableExtra", 
+    "igraph", "qgraph", "cowplot"
+  ),
+  Bioconductor = c(
+    "mia", "miaViz", "TreeSummarizedExperiment", "ANCOMBC", "scater", "DESeq2", 
+    "ggtree"
+  ),
+  GitHub = list(
+    "microbiome" = "microbiome/microbiome", 
+    "lefser" = "ying14/lefser", 
+    "MicrobiomeStat" = "MicrobiomeStat/MicrobiomeStat", 
+    "Maaslin2" = "biobakery/maaslin2", 
+    "ALDEx2" = "ggloor/ALDEx_bioc",
+    "maaslin3" = "biobakery/maaslin3",
+    "LDM" = "zhaoc1/LDM", 
+    "sechm" = "UCLouvain-CBIO/sechm",
+    "zCompositions" = "cran/zCompositions", 
+    "NetworkComparisonTest" = "cran/NetworkComparisonTest"
+  )
+)
+
+# Function to install packages from CRAN
+install_from_cran <- function(pkg_list) {
+  missing_pkgs <- pkg_list[!(pkg_list %in% installed.packages()[, "Package"])]
+  if (length(missing_pkgs) > 0) {
+    install.packages(missing_pkgs)
+  }
+}
+
+# Function to install packages from Bioconductor
+install_from_bioc <- function(pkg_list) {
+  if (!requireNamespace("BiocManager", quietly = TRUE)) {
+    install.packages("BiocManager")
+  }
+  missing_pkgs <- pkg_list[!(pkg_list %in% installed.packages()[, "Package"])]
+  if (length(missing_pkgs) > 0) {
+    BiocManager::install(missing_pkgs)
+  }
+}
+
+# Function to install packages from GitHub
+install_from_github <- function(pkg_list) {
+  if (!requireNamespace("devtools", quietly = TRUE)) {
+    install.packages("devtools")
+  }
+  for (pkg in names(pkg_list)) {
+    if (!requireNamespace(pkg, quietly = TRUE)) {
+      devtools::install_github(pkg_list[[pkg]])
+    }
+  }
+}
+
+# Install missing packages
+install_from_cran(packages$CRAN)
+install_from_bioc(packages$Bioconductor)
+install_from_github(packages$GitHub)
+
+# Load all packages
+all_packages <- c(packages$CRAN, packages$Bioconductor, names(packages$GitHub))
+lapply(all_packages, library, character.only = TRUE)
+
+```
+
+```{r eval=FALSE, include=FALSE}
+
+####              All libraries             ####
+#library(lefser)
+library(Matrix)
+#library(microbiome)
+#library(phyloseq)
+library(coxme)
+library(mia)                                                                     
+library(miaViz)
+library(tidyverse)                                                               
+library(castor)
+library(readr)
+library(ggpubr)
+library(utils)
+library(ggplot2)                                                               
+library(patchwork)
+library(plotrix)
+library(ComplexUpset)
+library(vegan)
+library(stats)
+library(rstatix)
+library(data.table)
+#library(Maaslin2)
+library(MicrobiomeStat)
+library(ALDEx2)
+library(LDM)
+library(sequoia)
+library(circlize)
+library(TreeSummarizedExperiment)
+
+library(ANCOMBC)
+library(survival)
+library(MiRKAT)
+library(ggpubr)
+library(ape) 
+library(FSA)
+library(tibble)
+library(lme4)
+library(survminer)
+library(DESeq2)
+library(kableExtra)
+#library(sechm)
+library(scater)
+library(ggtree)
+library(cowplot)
+#library(maaslin3)
+library(zCompositions)
+#library(WGCNA)
+library(igraph)
+library(NetworkComparisonTest)
+library(qgraph)
+library(igraph)
+library(readxl)
+library(dplyr)
+```
+
+
+
+# Loading test data (MIMIC run 20240923)
+######################################
+
+```{r}
+colData_MIMIC <- read_delim("MIMIC_metadata_clean.txt", "\t",escape_double = FALSE, trim_ws = TRUE) %>%                 # Read in file containing sample metadata
+  column_to_rownames(var = "SampleID") %>%                                                                          # Converts the 'ID' column to rownames
+  data.frame()                                                                                                # Converts it to a data frame (required for mia)
+
+rowData_MIMIC_raw <- read_delim("MIMIC_taxonomy.txt", "\t",escape_double = FALSE, trim_ws = TRUE) %>%       # Read in file containing Taxonomy data
+  column_to_rownames(var = "FeatureID") %>%
+  data.frame() 
+
+colnames(rowData_MIMIC_raw)[1] <- 'Kingdom'                                                                  # Changes 'Domain' to 'Kindom' in taxonomy table (rowData)
+
+rowData_MIMIC_raw$Phylum[!(str_detect(rowData_MIMIC_raw$Phylum,'^p__.+'))] <- NA                            # This replaces values of features that are not specified to a taxonomic level in that column to NA, in addition all 'uncultured' values are changed to NA
+rowData_MIMIC_raw$Class[!(str_detect(rowData_MIMIC_raw$Class,'^c__.+'))] <- NA
+rowData_MIMIC_raw$Order[!(str_detect(rowData_MIMIC_raw$Order,'^o__.+')) | str_detect(rowData_MIMIC_raw$Order,'o__uncultured')] <- NA
+rowData_MIMIC_raw$Family[!(str_detect(rowData_MIMIC_raw$Family,'^f__.+')) | str_detect(rowData_MIMIC_raw$Family,'f__uncultured')] <- NA
+rowData_MIMIC_raw$Genus[!(str_detect(rowData_MIMIC_raw$Genus,'^g__.+')) | str_detect(rowData_MIMIC_raw$Genus,'g__uncultured')] <- NA
+rowData_MIMIC_raw$Species[!(str_detect(rowData_MIMIC_raw$Species,'^s__.+')) | str_detect(rowData_MIMIC_raw$Species,'s__uncultured')] <- NA
+
+rowData_MIMIC <- apply(rowData_MIMIC_raw,2,function(x) str_remove_all(x,'^.__'))
+rownames(rowData_MIMIC) <- rownames(rowData_MIMIC_raw)
+
+assay_MIMIC <- read_delim("MIMIC_OTU_L8.txt", "\t", escape_double = FALSE, trim_ws = TRUE) %>%           # Read in file abundances and convert to matrix
+  filter(OTUID %in% rownames(rowData_MIMIC)) %>%                                                             # Filter the FeatureIDs using the FeatureIDs present in the taxonomy table (rowData)
+  arrange(match(OTUID,rownames(rowData_MIMIC))) %>%                                                          # Order the dataframe in the same way as the taxonomy table
+  column_to_rownames('OTUID') %>%                                                                             # Use the FeatureIDs in the OTUID column as rownames
+  dplyr::select(rownames(colData_MIMIC)) %>%                                                                        # Filter the SampleIDs using the SampleIDs present in the metadata table (colData)
+  as.matrix()                                                                                                 # COnvert to matrix for TSE object
+
+
+TSE_MIMIC_unfiltered <- TreeSummarizedExperiment(assays = assay_MIMIC,                                      # Create TreeSummarizedExperiment object
+                                                 rowData = rowData_MIMIC,
+                                                 colData = colData_MIMIC)#,
+#rowTree = tree_MIMIC$subtree)
+
+assayNames(TSE_MIMIC_unfiltered) <-'counts'                                                                  # Change the assay name to 'counts' otherwise some of the mia functions are not going to find the assay
+
+TSE_MIMIC_bacteria <- TSE_MIMIC_unfiltered[rowData(TSE_MIMIC_unfiltered)$Kingdom == 'Bacteria',]           # Remove all non-bacteria taxa (except UNCLASSIFIED)
+
+TSE_MIMIC <- TSE_MIMIC_bacteria[apply(assay(TSE_MIMIC_bacteria),1, 
+                                      function (x) {sum(x > 0) > 1}),]                                 # Remove singleton features
+
+
+#### Subset samples ####
+
+subset_N_001 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-001']
+subset_N_003 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-003']
+subset_N_004 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-004']
+subset_N_005 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-005']
+subset_N_006 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-006']
+subset_N_007 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-007']
+subset_N_008 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-008']
+subset_N_009 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-009']
+subset_N_010 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-010']
+subset_N_011 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-011']
+subset_N_013 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-013']
+subset_N_014 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-014']
+subset_N_016 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-016']
+subset_N_017 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-017']
+subset_N_018 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-018']
+subset_N_019 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-019']
+subset_N_020 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-020']
+subset_N_021 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-021']
+subset_N_022 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-022']
+subset_N_023 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-023']
+subset_N_025 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-025']
+subset_N_026 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-026']
+subset_N_027 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-027']
+subset_N_028 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-028']
+subset_N_029 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-029']
+subset_N_030 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-030']
+subset_N_032 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-032']
+subset_N_033 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-033']
+subset_N_034 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-034']
+subset_N_036 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-036']
+subset_N_037 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-037']
+subset_N_038 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-038']
+subset_N_039 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-039']
+subset_N_041 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-041']
+subset_N_042 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-042']
+subset_N_043 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-043']
+subset_N_044 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-044']
+subset_N_045 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-045']
+subset_N_046 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-046']
+subset_N_047 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-047']
+subset_N_048 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-048']
+subset_N_049 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-049']
+subset_N_050 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-050']
+subset_N_053 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-053']
+subset_N_054 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-054']
+subset_N_056 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-056']
+subset_N_057 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-057']
+subset_N_058 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-058']
+subset_N_059 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-059']
+subset_N_061 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-061']
+subset_N_063 <- TSE_MIMIC[, TSE_MIMIC$study_number %in% 'N-063']
+
+subset_control <- TSE_MIMIC[, TSE_MIMIC$Participant %in% 'control']
+subset_patient <- TSE_MIMIC[, TSE_MIMIC$Participant %in% 'patient']
+
+
+######## Exclude double cases
+TSE_MIMIC <- TSE_MIMIC[, colData(TSE_MIMIC)$sample_name != "N-022.004"]
+
+```
+
+
+# 16S Downstream analyses
+###############################################################
+
+
+```{r}
+tse<- TSE_MIMIC
+
+# Estimate (observed) richness
+tse <- addAlpha(
+  tse, assay.type = "counts", index = c("observed", "shannon"), name = c("observed", "shannon"),
+  detection = 10)
+
+# Check some of the first values in colData
+tse$observed |> head()
+
+# Reorder the timepoint levels
+colData(tse)$timepoint <- factor(colData(tse)$timepoint,
+                                 levels = c("Baseline", "D14", "M3", "M6", "M12/EOM", "Relapse"))
+
+# Plot with reordered timepoints
+plotColData(
+  tse,
+  "shannon",
+  "timepoint",
+  colour_by = "timepoint"
+) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  labs(x = "timepoint", y = expression(Richness[Observed]))
+
+
+
+pairwise.wilcox.test(
+  tse[["shannon"]], tse[["timepoint"]], p.adjust.method = "fdr")
+
+```
+
+
+
+# Bracken output analyses 
+###############################################################
+
+```{r}
+# Read Bracken combined file (Species level)
+bracken_df_species <- read.table("C:/Users/fperezma/OneDrive - Prinses Maxima Centrum/Desktop/combined_bracken_output_analysis/DNA_Species_braken_analysis_StandardDB/DNA_StandardDB_Species_combined_bracken_report.txt", 
+                         header = TRUE, 
+                         sep = "\t",
+                         fill = TRUE)
+
+# Read Bracken combined file (Genus level)
+bracken_df_genus <- read.table("C:/Users/fperezma/OneDrive - Prinses Maxima Centrum/Desktop/combined_bracken_output_analysis/DNA_Genus_braken_analysis_StandardDB/DNA_StandardDB_Genus_combined_bracken_report.txt", 
+                         header = TRUE, 
+                         sep = "\t",
+                         fill = TRUE)
+
+# Read Bracken combined file (Phylum level)
+bracken_df_phylum <- read.table("C:/Users/fperezma/OneDrive - Prinses Maxima Centrum/Desktop/combined_bracken_output_analysis/DNA_Phylum_braken_analysis_StandardDB/DNA_StandardDB_Phylum_combined_bracken_report.txt",
+                         header = TRUE, 
+                         sep = "\t",
+                         fill = TRUE)
+
+# Change this variable for your braken file (at the species or Phylum level)
+bracken_df <- bracken_df_phylum
+
+#Convert numeric columns to numbers
+numeric_cols <- grep("_num$|_frac$", names(bracken_df))
+bracken_df[numeric_cols] <- lapply(bracken_df[numeric_cols], as.numeric)
+
+# Identify columns that end in '_num' and keep 'name'
+num_cols <- grep("_num$", colnames(bracken_df), value = TRUE)
+
+# Add 'taxonomy_id' to the list of columns to keep
+cols_to_keep <- c("name", num_cols) 
+
+# Subset the dataframe to only keep the 'name' and the '_num' columns
+bracken_df_filtered <- bracken_df[, cols_to_keep]
+
+# Clean the column names by removing everything after the sample ID
+colnames(bracken_df_filtered) <- sub("_.*", "", colnames(bracken_df_filtered))
+
+
+```
+
+
+# Alpha diversity 
+#########################################################################
+```{r eval=FALSE, include=FALSE}
+# Load vegan package for diversity calculations
+library(vegan)
+
+# Subset the dataframe to only keep the 'name' and the '_num' columns
+bracken_df_filtered_without_name_column <- bracken_df[, num_cols]
+
+# Clean the column names by removing everything after the sample ID
+colnames(bracken_df_filtered_without_name_column) <- sub("_.*", "", colnames(bracken_df_filtered_without_name_column))
+
+# Calculate alpha diversity (Observed richness and Shannon diversity)
+bracken_alpha <- data.frame(
+  SampleID = colnames(bracken_df_filtered_without_name_column),
+  observed = apply(bracken_df_filtered_without_name_column > 0, 2, sum),   # Observed richness (non-zero taxa counts)
+  shannon = apply(bracken_df_filtered_without_name_column, 2, function(x) diversity(x, index = "shannon")) # Shannon diversity
+)
+```
+
+# MIMIC data 
+###############################################################
+
+```{r}
+# Read the Excel file
+MIMIC_df <- read_excel("C:/Users/fperezma/OneDrive - Prinses Maxima Centrum/Desktop/samples_diagnosis/20240602_MIMICdata.xlsx")
+
+#Define the list of IDs to filter by (26 in this case)
+WGS_ids_to_match <- c(
+  "PMLBM000DYJ", "PMLBM000DZY", "PMLBM000EES", "PMLBM000EUL", 
+  "PMLBM000EZQ", "PMLBM000FEN", "PMLBM000FEJ", "PMLBM000FOH", 
+  "PMLBM000FNM", "PMLBM000FRR", "PMLBM000GHX", "PMLBM000GLD", "PMLBM000GKY", 
+  "PMLBM000DXU", "PMLBM000ESR", "PMLBM000FGN", "PMLBM000FGD", 
+  "PMLBM000HUT", "PMLBM000IGP", "PMLBM000IHT", "PMLBM000FXH", "PMLBM000GEK", 
+  "PMLBM000ERF", "PMLBM000GYQ", "PMLBM000HPQ", "PMLBM000KZJ"
+)
+
+
+#Filter the data based on the 'WGS' column to match the specified IDs
+MIMIC_df_26 <- filter(MIMIC_df, WGS %in% WGS_ids_to_match)
+
+# Filter the data frame colData_MIMIC to only contain baseline values
+colData_MIMIC_baseline <- colData_MIMIC %>% filter(timepoint == "Baseline")
+
+# Add row names of "colData_MIMIC_baseline" df as a new column
+colData_MIMIC_baseline$assay_ids <- rownames(colData_MIMIC_baseline)
+
+# Merge the data frames (22 WGS samples had a assay ID on Baseline time point)
+merged_26_baseline_df <- MIMIC_df_26 %>%
+  dplyr::left_join(colData_MIMIC_baseline, by = c("MIMIC_ID" = "study_number")) %>%
+  filter(!is.na(assay_ids)) # remove the 4 rows that have NAs in the assay_ids column as those are samples that are only present in the WGS study and don't have 16S samples counterparts
+
+
+
+
+# Extract the 'assay_ids' and 'WGS' values
+assay_ids <- merged_26_baseline_df$assay_ids
+wgs_values <- merged_26_baseline_df$WGS
+
+# Get the current column names of assay_MIMIC
+current_colnames <- colnames(assay_MIMIC)
+
+# Match the assay_ids to the current column names
+matching_indices <- match(current_colnames, assay_ids)
+
+# Create a new data frame based on assay_MIMIC
+assay_MIMIC_updated <- assay_MIMIC  # Copy the original data frame
+
+# Update column names in assay_MIMIC_updated based on WGS values for matching indices
+colnames(assay_MIMIC_updated)[!is.na(matching_indices)] <- wgs_values[matching_indices[!is.na(matching_indices)]]
+
+# Keep only the columns where the column name was updated (i.e., columns that had a match)
+updated_columns <- !is.na(matching_indices)
+assay_MIMIC_updated <- assay_MIMIC_updated[, updated_columns]
+
+
+
+
+# Create a new df called assay_MIMIC_updated_Phylum with the same data as 
+# assay_MIMIC_updated but changing the rownames for the values in the Phylum 
+# column of rowData_MIMIC df, which shares the same rownames as assay_MIMIC_updated
+
+# Copy the assay_MIMIC_updated df into assay_MIMIC_updated_Phylum
+assay_MIMIC_updated_Phylum <- as.data.frame(assay_MIMIC_updated)
+# Copy the rowData_MIMIC df into rowData_MIMIC_df
+rowData_MIMIC_df <- as.data.frame(rowData_MIMIC)
+
+# Step 1: Convert row names to new columns in both data frames
+assay_MIMIC_updated_Phylum$assay_taxonomy_ids <- as.character(rownames(assay_MIMIC_updated_Phylum))
+rowData_MIMIC_df$assay_taxonomy_ids <- as.character(rownames(rowData_MIMIC))
+
+# Step 2: Merge the two data frames based on the new columns
+assay_MIMIC_updated_Phylum_merged_df <- merge(assay_MIMIC_updated_Phylum, rowData_MIMIC_df, 
+                   by.x = "assay_taxonomy_ids", by.y = "assay_taxonomy_ids", 
+                   all.x = TRUE)
+
+# Create a subset df with all the Phylum and their counts (NAs are excluded)
+# Step 1: Select columns that start with 'PML' and the 'Phylum' column
+pml_columns <- grep("^PML", colnames(assay_MIMIC_updated_Phylum_merged_df), value = TRUE)
+subset_16S_df <- assay_MIMIC_updated_Phylum_merged_df[, c(pml_columns, "Phylum")]
+
+# Step 2: Count the number of NA values in the 'Phylum' column
+na_count <- sum(is.na(subset_16S_df$Phylum))
+cat("Number of NA values in the 'Phylum' column:", na_count, "\n")
+
+# Step 3: Remove rows with NA in the 'Phylum' column
+subset_16S_df <- subset_16S_df[!is.na(subset_16S_df$Phylum), ]
+
+# Step 4: Sum the numeric columns for rows with the same Phylum (while handling NAs)
+subset_16S_df <- subset_16S_df %>%
+  group_by(Phylum) %>%
+  summarise(across(everything(), ~sum(.x, na.rm = TRUE)))
+
+# Step 5: Convert back to a data frame after grouping
+subset_16S_df <- as.data.frame(subset_16S_df)
+
+
+```
+
+
+# Dataframes processing 
+######################################################
+
+
+## Phylum names adjustments between 16S subset and phylum bracken file (subset_16S_df and bracken_df)
+```{r}
+# 16S df with 22 samples (subset_16S_df) and Bracken df with 26 samples (bracken_df_filtered)
+# Both with the Phylum names on the first column but different number of genera.
+# Step 1: Define Phylum Mapping
+phylum_mapping_16S_to_bracken <- c(
+  "Actinobacteriota" = "Actinomycetota",
+  "Bacteroidota" = "Bacteroidota",
+  "Campilobacterota" = "Campylobacterota",
+  "Cyanobacteria" = "Cyanobacteriota",
+  "Desulfobacterota" = "Thermodesulfobacteriota",
+  "Elusimicrobiota" = "Elusimicrobiota",
+  "Euryarchaeota" = "Euryarchaeota",
+  "Firmicutes" = "Bacillota",
+  "Fusobacteriota" = "Fusobacteriota",
+  # "Patescibacteria" = NA, # Uncertain match, flagged for verification
+  "Proteobacteria" = "Pseudomonadota",
+  "Spirochaetota" = "Spirochaetota",
+  "Synergistota" = "Synergistota",
+  "Verrucomicrobiota" = "Verrucomicrobiota"
+)
+
+
+phylum_mapping_bracken_to_16S <- c(
+  "Actinomycetota" = "Actinobacteriota",
+  "Bacteroidota" = "Bacteroidota",
+  "Campylobacterota" = "Campilobacterota",
+  "Cyanobacteriota" = "Cyanobacteria",
+  "Thermodesulfobacteriota" = "Desulfobacterota",
+  "Elusimicrobiota" = "Elusimicrobiota",
+  "Euryarchaeota" = "Euryarchaeota",
+  "Bacillota" = "Firmicutes",
+  "Fusobacteriota" = "Fusobacteriota",
+  # NA = "Patescibacteria", # Uncertain match, flagged for verification
+  "Pseudomonadota" = "Proteobacteria",
+  "Spirochaetota" = "Spirochaetota",
+  "Synergistota" = "Synergistota",
+  "Verrucomicrobiota" = "Verrucomicrobiota"
+)
+
+# Step 2: Harmonize Phylum Names
+subset_16S_df_common_cols <- subset_16S_df
+bracken_df_common_cols <- bracken_df_filtered
+# Add standardized phylum columns to both data frames
+subset_16S_df_common_cols$Phylum_standardized <- phylum_mapping_16S_to_bracken[subset_16S_df_common_cols$Phylum]
+bracken_df_common_cols$Phylum_standardized <- phylum_mapping_bracken_to_16S[bracken_df_common_cols$name]
+
+# Remove rows with unmatched phylum names (NA in the standardized column)
+subset_16S_df_harmonized <- subset_16S_df_common_cols[!is.na(subset_16S_df_common_cols$Phylum_standardized), ]
+bracken_df_harmonized <- bracken_df_common_cols[!is.na(bracken_df_common_cols$Phylum_standardized), ]
+
+# Step 3: Identify Common Phyla
+# Find intersection of standardized phylum names
+common_phyla <- intersect(subset_16S_df_harmonized$Phylum, bracken_df_harmonized$Phylum_standardized)
+
+# Step 4: Filter Rows Based on Common Phyla
+subset_16S_df_common_phyla <- subset_16S_df_harmonized[subset_16S_df_harmonized$Phylum %in% common_phyla, ]
+
+# Replace Phylum with Phylum_standardized
+bracken_df_harmonized <- bracken_df_harmonized %>%
+  rename(Phylum = name)
+bracken_df_harmonized$Phylum <- bracken_df_harmonized$Phylum_standardized
+
+bracken_df_common_phyla <- bracken_df_harmonized[bracken_df_harmonized$Phylum_standardized %in% common_phyla, ] # here I changed Bracken phyla names for the ones in the 16S subset
+
+# Step 5: Remove the 'Phylum_standardized' Column
+subset_16S_df_common_phyla <- subset_16S_df_common_phyla[, setdiff(names(subset_16S_df_common_phyla), "Phylum_standardized")]
+bracken_df_common_phyla <- bracken_df_common_phyla[, setdiff(names(bracken_df_common_phyla), "Phylum_standardized")]
+
+# Result: Harmonized data frames with matching phyla, without the 'Phylum_standardized' column
+
+
+```
+
+
+
+
+
+# Pairwise comparison of samples between 16S and WGS counts (after normalising the counts)
+
+## 1 - Normalize Within Each Condition
+```{r}
+# Function to normalize within condition using Total Sum Scaling
+normalize_within_condition <- function(df) {
+  df %>%
+    mutate(across(-Phylum, ~ . / sum(.), .names = "norm_{.col}"))
+}
+
+# Normalize each dataset
+subset_16S_norm <- normalize_within_condition(subset_16S_df_common_phyla)
+bracken_norm <- normalize_within_condition(bracken_df_common_phyla)
+
+```
+
+## 2 - Normalize Between Conditions
+Calculate the scaling factor between conditions based on their total counts.
+
+```{r}
+# Calculate total normalized counts for each condition
+total_counts_16S_norm <- subset_16S_norm %>%
+  select(starts_with("norm")) %>%
+  summarise(across(everything(), sum)) %>%
+  sum()
+
+total_counts_WGS_norm <- bracken_norm %>%
+  select(starts_with("norm")) %>%
+  summarise(across(everything(), sum)) %>%
+  sum()
+
+# Calculate the scaling factor
+scaling_factor <- total_counts_WGS_norm / total_counts_16S_norm
+
+
+# Adjust one condition (e.g., 16S) to align with the other
+subset_16S_norm <- subset_16S_norm %>%
+  mutate(across(starts_with("norm"), ~ . * scaling_factor))
+
+```
+
+
+## 3 - Combine Data and Calculate Differences
+Now that both conditions are normalized, calculate the differences.
+```{r}
+# Filter to keep only 'Phylum' and columns starting with 'norm'
+subset_16S_norm <- subset_16S_norm %>%
+  select(Phylum, starts_with("norm_"))
+
+bracken_norm <- bracken_norm %>%
+  select(Phylum, starts_with("norm_"))
+
+# Rename columns for clarity (remove 'norm_' prefix)
+colnames(subset_16S_norm)[-1] <- gsub("^norm_", "", colnames(subset_16S_norm)[-1])
+colnames(bracken_norm)[-1] <- gsub("^norm_", "", colnames(bracken_norm)[-1])
+
+# Merge datasets by Phylum and select specific columns
+merged_data <- dplyr::inner_join(
+  subset_16S_norm, 
+  bracken_norm, 
+  by = "Phylum", 
+  suffix = c("_16S", "_WGS")
+) %>%
+  select(Phylum, ends_with("_16S"), ends_with("_WGS"))
+
+# Calculate differences
+differences <- merged_data %>%
+  mutate(across(ends_with("_16S"), 
+                ~ . - get(gsub("_16S$", "_WGS", cur_column())), 
+                .names = "diff_{.col}"))
+
+# Inspect the result
+head(differences)
+
+```
+
+## 4 - Visualization and Statistical Analysis(using 16S as reference, so if a value is negative, it's because it's larger in the WGS)
+### ggplot
+```{r}
+# Prepare data for visualization
+library(ggplot2)
+library(tidyr)
+
+# Pivot the data from wide to long format and keep the Phylum column
+differences_long <- differences %>%
+  pivot_longer(
+    cols = starts_with("diff"),
+    names_to = "Sample",
+    values_to = "Difference"
+  ) %>%
+  select(Phylum, Sample, Difference)  # Keep only the Phylum, Sample, and Difference columns
+
+
+# Plot differences
+ggplot(differences_long, aes(x = Sample, y = Difference)) +
+  geom_boxplot() +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1)) +
+  labs(title = "Normalized Differences in Read Counts between 16S and WGS samples", x = "Sample", y = "Difference")
+
+```
+
+### Heatmap
+Step 1: Extract Columns Starting with "diff"
+```{r}
+# Extract 'Phylum' and columns starting with "diff"
+heatmap_data <- differences %>%
+  select(Phylum, starts_with("diff")) %>%
+  pivot_longer(
+    cols = starts_with("diff"),
+    names_to = "Sample",
+    values_to = "Difference"
+  )
+
+# Clean up sample names (remove "diff_" and "_16S")
+heatmap_data <- heatmap_data %>%
+  mutate(Sample = gsub("^diff_", "", Sample),   # Remove "diff_" at the start
+         Sample = gsub("_16S$", "", Sample))     # Remove "_16S" at the end
+
+```
+
+
+Step 2: Plot the Heatmap
+```{r}
+# Create the heatmap
+heatmap_plot <- ggplot(heatmap_data, aes(x = Sample, y = Phylum, fill = Difference)) +
+  geom_tile(color = "white") +
+  scale_fill_gradient2(
+    low = "blue",
+    high = "red",
+    mid = "white",
+    midpoint = 0,
+    limits = c(min(heatmap_data$Difference), max(heatmap_data$Difference)),
+    name = "Difference"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1, vjust = 1),  # Tilt x-axis text
+    axis.text.y = element_text(size = 8, hjust = 1),              # Adjust y-axis text size
+    plot.background = element_rect(fill = "white", color = NA),   # Make entire plot background white
+    panel.background = element_rect(fill = "white", color = NA),  # Make panel background white
+    panel.grid = element_blank()                                  # Remove gridlines
+  ) +
+  labs(
+    title = "Phylum heatmap of 16S and WGS normalised counts comparison",
+    x = "Sample",
+    y = "Phylum"
+  )
+
+# Save the heatmap with adjusted height and white background
+ggsave(
+  filename = "phylum_heatmap_16S_and_WGS_normalised_counts_comparison_22_samples.png",  # Specify file name and format
+  plot = heatmap_plot,                      # Plot variable
+  width = 12,                               # Set width in inches
+  height = 20,                              # Increase height for more y-axis space
+  dpi = 300,                                # Set resolution (for high-quality output)
+  bg = "white"                              # Set entire image background to white
+)
+
+
+```
+
+
+
+### Heatmap grouping the samples by Disease_sub_class from the MIMIC_df_26 dataframe
+
+```{r}
+# Ensure the data is merged
+heatmap_data_with_disease <- heatmap_data %>%
+  dplyr::left_join(MIMIC_df_26, by = c("Sample" = "WGS")) %>%
+  select(Phylum, Sample, Difference, Disease_sub_class)
+
+```
+
+```{r}
+# Merge heatmap_data with Disease_sub_class based on 'Sample'
+heatmap_data_with_labels <- heatmap_data_with_disease
+
+# Create the heatmap
+heatmap_plot <- ggplot(heatmap_data_with_labels, aes(x = Disease_sub_class, y = Phylum, fill = Difference)) +
+  geom_tile(color = "white") +
+  scale_fill_gradient2(
+    low = "blue",
+    high = "red",
+    mid = "white",
+    midpoint = 0,
+    limits = c(min(heatmap_data_with_labels$Difference), max(heatmap_data_with_labels$Difference)),
+    name = "Difference"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1, vjust = 1),  # Tilt x-axis text
+    axis.text.y = element_text(size = 8, hjust = 1),              # Adjust y-axis text size
+    plot.background = element_rect(fill = "white", color = NA),   # Make entire plot background white
+    panel.background = element_rect(fill = "white", color = NA),  # Make panel background white
+    panel.grid = element_blank()                                  # Remove gridlines
+  ) +
+  labs(
+    title = "Phylum heatmap of 16S and WGS normalised counts comparison",
+    x = "Disease Subclass",  # X-axis label now refers to Disease Subclass
+    y = "Phylum"
+  )
+
+# Save the heatmap with adjusted height and white background
+ggsave(
+  filename = "phylum_heatmap_with_disease_16S_and_WGS_normalised_counts_comparison_22_samples.png",  # Specify file name and format
+  plot = heatmap_plot,                      # Plot variable
+  width = 12,                               # Set width in inches
+  height = 20,                              # Increase height for more y-axis space
+  dpi = 300,                                # Set resolution (for high-quality output)
+  bg = "white"                              # Set entire image background to white
+)
+
+
+
+```
+
+
+
+
+
+## Pearson correlation matrix between the 16S and WGS (bracken) samples  
+```{r}
+# Extract 16S and WGS columns (excluding the Phylum column)
+cols_16S <- grep("_16S", colnames(merged_data), value = TRUE)
+cols_WGS <- grep("_WGS", colnames(merged_data), value = TRUE)
+
+# Subset the data for 16S and WGS columns
+data_16S <- merged_data[, cols_16S]
+data_WGS <- merged_data[, cols_WGS]
+
+# Combine the 16S and WGS data
+data_combined <- cbind(data_16S, data_WGS)
+
+# Calculate the Pearson correlation matrix
+correlation_matrix <- cor(data_combined, method = "pearson")
+
+```
+
+
+
+### Print Pearson correlation matrix
+```{r}
+# Load required libraries
+library(ggplot2)
+library(reshape2)
+library(RColorBrewer)
+
+# Melt the correlation matrix
+correlation_melted <- melt(correlation_matrix)
+
+# Plot the heatmap
+ggplot(correlation_melted, aes(x = Var1, y = Var2, fill = value)) +
+  geom_tile() +
+  scale_fill_gradientn(colors = brewer.pal(9, "RdBu")[3:9]) + 
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1), 
+        axis.title = element_blank(),
+        axis.text = element_text(size = 10),
+        plot.title = element_text(hjust = 0.5, size = 14)) +
+  labs(title = "Pearson Correlation Matrix of 16S and WGS Samples at Phylum level")
+
+# Save the heatmap plot
+ggsave("correlation_matrix_heatmap_16S_and_WGS_phylum.png", 
+       plot = last_plot(), 
+       width = 10, height = 8, dpi = 300)
+
+```
+
+
+# Relative abundances analysis
+
+```{r}
+#Convert numeric columns to numbers
+numeric_cols <- grep("_num$|_frac$", names(bracken_df))
+bracken_df[numeric_cols] <- lapply(bracken_df[numeric_cols], as.numeric)
+
+# Identify columns that end in '_num' and keep 'name'
+frac_cols <- grep("_frac$", colnames(bracken_df), value = TRUE)
+
+# Add 'taxonomy_id' to the list of columns to keep
+cols_to_keep <- c("name", frac_cols) 
+
+# Subset the dataframe to only keep the 'name' and the '_num' columns
+bracken_df_filtered_frac <- bracken_df[, cols_to_keep]
+
+# Update column names to retain only the first part before the first underscore
+colnames(bracken_df_filtered_frac) <- sub("_.*", "", colnames(bracken_df_filtered_frac))
+
+
+# Extract column names that match the IDs in WGS_ids_to_match
+filtered_columns_bracken_df <- c("name", colnames( subset_16S_df_common_phyla))
+bracken_df_filtered_frac <- bracken_df_filtered_frac[, colnames(bracken_df_filtered_frac) %in% filtered_columns_bracken_df]
+
+# Check the updated column names
+colnames(bracken_df_filtered_frac)
+
+
+```
+
+
+```{r}
+# Step 2: Harmonize Phylum Names for the bracken df ( the subste16S is the whole table minus the Patescibacteria phylum because we couldn't mapped it to a bracken phylum, but it had 0 counts anyways)
+
+# Add standardized phylum columns to both data frames
+bracken_df_filtered_frac$Phylum_standardized <- phylum_mapping_bracken_to_16S[bracken_df_filtered_frac$name]
+
+# Remove rows with unmatched phylum names (NA in the standardized column)
+bracken_df_harmonized_frac <- bracken_df_filtered_frac[!is.na(bracken_df_filtered_frac$Phylum_standardized), ]
+
+# Step 3: Identify Common Phyla
+# Find intersection of standardized phylum names
+common_phyla <- intersect(subset_16S_df_harmonized$Phylum, bracken_df_harmonized_frac$Phylum_standardized)
+
+# Step 4: Filter Rows Based on Common Phyla
+# Replace Phylum with Phylum_standardized
+bracken_df_harmonized_frac <- bracken_df_harmonized_frac %>%
+  rename(Phylum = name)
+bracken_df_harmonized_frac$Phylum <- bracken_df_harmonized_frac$Phylum_standardized
+bracken_df_common_phyla_frac <- bracken_df_harmonized_frac[bracken_df_harmonized$Phylum_standardized %in% common_phyla, ] # here I changed Bracken phyla names for the ones in the 16S subset
+
+# Step 5: Remove the 'Phylum_standardized' Column
+bracken_df_common_phyla_frac <- bracken_df_common_phyla_frac[, setdiff(names(bracken_df_common_phyla_frac), "Phylum_standardized")]
+
+# Result: Harmonized data frames with matching phyla, without the 'Phylum_standardized' column
+```
+
+
+
+
+
+
+
+
+```{r}
+# Transform counts to relative abundances
+subset_16S_df_common_phyla_rel_abund <- subset_16S_df_common_phyla
+bracken_df_common_phyla_rel_abund <- bracken_df_common_phyla_frac
+
+# Exclude the "Phylum" column for numeric calculations
+subset_16S_df_common_phyla_rel_abund[, -1] <- sweep(
+  subset_16S_df_common_phyla[, -1], 
+  2, 
+  colSums(subset_16S_df_common_phyla[, -1]), 
+  FUN = "/"
+)
+
+
+# Check the first few rows of the relative abundances DataFrame
+head(subset_16S_df_common_phyla_rel_abund)
+head(bracken_df_common_phyla_rel_abund)
+
+```
+
+
+## Plot the bacteria Phylum relative abundances per samples
+### Relative abundance of 16S Phyla (rel_abundance_16S_phyla_plot)
+```{r}
+# Load necessary libraries
+library(ggplot2)
+library(tidyr)
+
+# Reshape the DataFrame to long format
+rel_abundance_16S_phyla_plot_long <- pivot_longer(
+  subset_16S_df_common_phyla_rel_abund, 
+  cols = -Phylum, 
+  names_to = "Sample", 
+  values_to = "Relative_Abundance"
+)
+
+# Plot the data
+rel_abundance_16S_phyla_plot <- ggplot(rel_abundance_16S_phyla_plot_long, aes(x = Sample, y = Relative_Abundance, fill = Phylum)) +
+    geom_bar(stat = "identity", position = "stack") +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 90, hjust = 1),
+    legend.position = "right",
+    panel.background = element_rect(fill = "white", color = "white"), # Ensure white panel background
+    plot.background = element_rect(fill = "white", color = "white")   # Ensure white plot background
+  ) +
+  labs(
+    title = "Relative Abundances of 16S Phyla Across Samples",
+    x = "Sample",
+    y = "Relative Abundance",
+    fill = "Phylum"
+  )
+```
+
+```{r eval=FALSE, include=FALSE}
+# Save the plot as a PNG file
+ggsave("rel_abundance_16S_phyla_plot.png", plot = rel_abundance_16S_phyla_plot, width = 10, height = 6, dpi = 300)
+```
+
+
+
+
+
+### Relative abundance of WGS (Bracken) Phyla (rel_abundance_bracken_phyla_plot)
+Here all the Phyla sum around 0.2 in samples because the rest were probably human counts(Chordata phylum)
+```{r}
+# Load necessary libraries
+library(ggplot2)
+library(tidyr)
+
+# Reshape the DataFrame to long format
+bracken_df_common_phyla_rel_abund_long <- pivot_longer(
+  bracken_df_common_phyla_rel_abund, 
+  cols = -Phylum, 
+  names_to = "Sample", 
+  values_to = "Relative_Abundance"
+)
+
+# Plot the data
+rel_abundance_bracken_phyla_plot <- ggplot(bracken_df_common_phyla_rel_abund_long, aes(x = Sample, y = Relative_Abundance, fill = Phylum)) +
+    geom_bar(stat = "identity", position = "stack") +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 90, hjust = 1),
+    legend.position = "right",
+    panel.background = element_rect(fill = "white", color = "white"), # Ensure white panel background
+    plot.background = element_rect(fill = "white", color = "white")   # Ensure white plot background
+  ) +
+  labs(
+    title = "Relative Abundances of WGS Phyla Across Samples",
+    x = "Sample",
+    y = "Relative Abundance",
+    fill = "Phylum"
+  )
+```
+
+```{r eval=FALSE, include=FALSE}
+# Save the plot as a PNG file
+ggsave("rel_abundance_bracken_phyla_plot.png", plot = rel_abundance_bracken_phyla_plot, width = 10, height = 6, dpi = 300)
+```
+
+
+### 16S and WGS Relative abundance comparison
+First, recalculate the bracken relative abundances to sum a total of 1
+```{r}
+# Normalize the relative abundances to sum to 1 per sample
+bracken_df_common_phyla_rel_abund_sum_one <- bracken_df_common_phyla_rel_abund %>%
+  mutate(across(-Phylum, ~ . / sum(.), .names = "sum_1_{col}"))
+
+# Check if all columns now sum to 1
+#colSums(bracken_df_common_phyla_rel_abund_sum_one[-1])
+
+# Select only columns that start with "sum_1_"
+bracken_df_common_phyla_rel_abund_sum_one <- bracken_df_common_phyla_rel_abund_sum_one[, c("Phylum", grep("^sum_1_", colnames(bracken_df_common_phyla_rel_abund_sum_one), value = TRUE))]
+
+# Remove the "sum_1_" prefix from column names
+colnames(bracken_df_common_phyla_rel_abund_sum_one) <- sub("^sum_1_", "", colnames(bracken_df_common_phyla_rel_abund_sum_one))
+
+```
+### Relative abundance of WGS (Bracken) Phyla after conversion to sum 1 per samples (rel_abundance_sum_one_bracken_phyla_plot)
+```{r}
+# Reshape the DataFrame to long format
+bracken_df_common_phyla_rel_abund_sum_one_long <- pivot_longer(
+  bracken_df_common_phyla_rel_abund_sum_one, 
+  cols = -Phylum, 
+  names_to = "Sample", 
+  values_to = "Relative_Abundance"
+)
+
+# Plot the data
+rel_abundance_sum_one_bracken_phyla_plot <- ggplot(bracken_df_common_phyla_rel_abund_sum_one_long, aes(x = Sample, y = Relative_Abundance, fill = Phylum)) +
+    geom_bar(stat = "identity", position = "stack") +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 90, hjust = 1),
+    legend.position = "right",
+    panel.background = element_rect(fill = "white", color = "white"), # Ensure white panel background
+    plot.background = element_rect(fill = "white", color = "white")   # Ensure white plot background
+  ) +
+  labs(
+    title = "Relative Abundances of WGS Phyla Across Samples",
+    x = "Sample",
+    y = "Relative Abundance",
+    fill = "Phylum"
+  )
+```
+
+```{r eval=FALSE, include=FALSE}
+# Save the plot as a PNG file
+ggsave("rel_abundance_sum_one_bracken_phyla_plot.png", plot = rel_abundance_sum_one_bracken_phyla_plot, width = 10, height = 6, dpi = 300)
+```
+
+
+
+```{r}
+# Add a 'Group' column to each dataset
+df1 <- subset_16S_df_common_phyla_rel_abund
+df1$Group <- "16S"
+
+df2 <- bracken_df_common_phyla_rel_abund_sum_one
+df2$Group <- "WGS"
+
+# Combine the datasets
+rel_abundances_combined_df <- rbind(df1, df2)
+
+# Reshape to long format
+rel_abundances_combined_df_long <- pivot_longer(
+  rel_abundances_combined_df, 
+  cols = -c(Phylum, Group), 
+  names_to = "Sample", 
+  values_to = "Relative_Abundance"
+)
+
+```
+
+```{r}
+library(dplyr)
+
+# Perform Wilcoxon test for each Phylum
+results_rel_abundances_combined <- rel_abundances_combined_df_long %>%
+  group_by(Phylum) %>%
+  summarise(
+    p_value = wilcox.test(Relative_Abundance ~ Group, exact = FALSE)$p.value
+  )
+
+# Add significance levels
+results_rel_abundances_combined <- results_rel_abundances_combined %>%
+  mutate(significance = case_when(
+    p_value < 0.001 ~ "***",
+    p_value < 0.01 ~ "**",
+    p_value < 0.05 ~ "*",
+    TRUE ~ "ns"  # Not significant
+  ))
+  
+```
+
+
+```{r}
+Wilcoxon_pairwise <- ggplot(rel_abundances_combined_df_long, aes(x = Group, y = Relative_Abundance, fill = Group)) +
+  geom_boxplot() +
+  facet_wrap(~Phylum, scales = "free_y") +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 90, hjust = 1),
+    legend.position = "right",
+    panel.background = element_rect(fill = "white", color = "white"), # Ensure white panel background
+    plot.background = element_rect(fill = "white", color = "white")   # Ensure white plot background
+  ) +
+  labs(
+    title = "Comparison of Phylum Relative Abundances Between Groups",
+    x = "Group",
+    y = "Relative Abundance"
+  )
+
+```
+```{r}
+# Save the plot as a PNG file
+ggsave("Wilcoxon_pairwise_comparison_phyla_plot.png", plot = Wilcoxon_pairwise, width = 10, height = 6, dpi = 300)
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
